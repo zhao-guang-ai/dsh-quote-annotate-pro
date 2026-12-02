@@ -61,6 +61,7 @@ In one sentence: **a quote is part of the conversation and should not be hidden.
 | **Turn-accurate context** | The quote block starts with `【批注 2 · 第3轮 · 你的消息】` followed by the quoted text and your comment, so the model knows exactly which annotation, which turn and whose message |
 | Turn-level quoting | Every finished turn gets `引用提问` / `引用回答` buttons that quote the whole question or answer |
 | Anchors survive reload | The `ref → anchor` map is persisted in `localStorage` (per session, 60 entries max), so quotes still jump after a page refresh |
+| **Paste images into the annotation box (0.5.6)** | `Ctrl+V` a screenshot inside the annotation box: the thumbnail appears in the box (remove one with ✕) and the image is attached to the same message; with several annotations the cancel button stays inside the composer and the wheel no longer scrolls the chat |
 
 > An enhanced fork of [`dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate) (MIT, by wangwei-wade).
 > Upstream v0.1.1 **fails silently** on **DSH 0.2.0-rc.2** (loads without error, registers no UI at all). This fork fixes 4 compatibility
