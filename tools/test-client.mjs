@@ -62,7 +62,8 @@ const { buildQuoteHeader, nextAnnotationNo, annotationNoOf, parseQuoteBlock, sni
   docSourceLabel, pathOfFileAddress, fileNameOfPath, pathRelativeTo, docSourceOf, docProbes, buildDocNotesBatch,
   docFileNameOfHeader, parseDocSourceHeader, fileResourceAddress, docNotesStore, docNotesStorageKey, noteWhereLabel,
   normalizeExcelSelection, excelSheetLabel, excelLocationOf, isExcelPath, normalizeExcelMeta, stripExcelSourceSuffix,
-  carryComposerChips, setDraftKeepingChips, decodeDraftQuote, nativeSurfaceRect } = api.__test
+  carryComposerChips, setDraftKeepingChips, decodeDraftQuote, nativeSurfaceRect,
+  imageFilesOf, handleImagePaste } = api.__test
 
 test('roleText / anchorLabelOf：轮次与角色文案', () => {
   assert.equal(roleText('assistant-step'), 'DSH 回复')
@@ -1854,4 +1855,39 @@ test('Composer chips: setDraftKeepingChips uses an object only when chips exist'
 test('Composer chips: decodeDraftQuote mirrors the host quoteTextOf rule', () => {
   assert.equal(decodeDraftQuote('> 甲\n>   乙\n>'), '甲\n  乙\n')
   assert.equal(nativeSurfaceRect(), null)
+})
+
+test('imageFilesOf：只认 clipboardData 里的图片文件（截图粘贴）', () => {
+  const png = { name: 'a.png', type: 'image/png' }
+  const jpg = { name: 'b.jpg', type: 'image/jpeg' }
+  const txt = { name: 'c.txt', type: 'text/plain' }
+  const fileItem = (type, file) => ({ kind: 'file', type, getAsFile: () => file })
+  assert.deepEqual(imageFilesOf({ items: [fileItem('image/png', png), fileItem('text/plain', txt)], files: [] }), [png])
+  assert.deepEqual(imageFilesOf({ items: [fileItem('image/png', png), fileItem('image/jpeg', jpg)], files: [] }), [png, jpg])
+  // items 没有可用文件时回退到 files 列表
+  assert.deepEqual(imageFilesOf({ items: [], files: [txt, jpg] }), [jpg])
+  // 非图片 / 空 / 异常
+  assert.deepEqual(imageFilesOf({ items: [fileItem('text/plain', txt)], files: [] }), [])
+  assert.deepEqual(imageFilesOf(null), [])
+  assert.deepEqual(imageFilesOf({ items: [{ kind: 'file', type: 'image/png', getAsFile: () => null }], files: [] }), [])
+  assert.deepEqual(imageFilesOf({ get items() { throw new Error('boom') } }), [])
+})
+
+test('handleImagePaste：没有图片时不拦粘贴，有图片时拦下并回报失败原因', () => {
+  // 纯文本粘贴：不能 preventDefault（要让文本正常落到输入框里）
+  const textEvent = { clipboardData: { items: [{ kind: 'string', type: 'text/plain' }], files: [] }, prevented: 0, preventDefault() { this.prevented += 1 } }
+  const notes = []
+  assert.equal(handleImagePaste(textEvent, () => null, (ok, text) => notes.push({ ok, text })), false)
+  assert.equal(textEvent.prevented, 0)
+  assert.deepEqual(notes, [])
+
+  // 图片：拦下（不让浏览器插脏数据），当前环境没有宿主服务 → 提示改为粘到主输入框
+  const img = { name: 'shot.png', type: 'image/png' }
+  const imgEvent = { clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => img }], files: [] }, prevented: 0, stopped: 0, preventDefault() { this.prevented += 1 }, stopPropagation() { this.stopped += 1 } }
+  assert.equal(handleImagePaste(imgEvent, () => null, (ok, text) => notes.push({ ok, text })), true)
+  assert.equal(imgEvent.prevented, 1)
+  assert.equal(imgEvent.stopped, 1)
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0].ok, false)
+  assert.ok(notes[0].text.includes('主输入框'), '失败时要提示图片改粘到主输入框')
 })
