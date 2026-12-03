@@ -63,7 +63,8 @@ const { buildQuoteHeader, nextAnnotationNo, annotationNoOf, parseQuoteBlock, sni
   docFileNameOfHeader, parseDocSourceHeader, fileResourceAddress, docNotesStore, docNotesStorageKey, noteWhereLabel,
   normalizeExcelSelection, excelSheetLabel, excelLocationOf, isExcelPath, normalizeExcelMeta, stripExcelSourceSuffix,
   carryComposerChips, setDraftKeepingChips, decodeDraftQuote, nativeSurfaceRect,
-  imageFilesOf, handleImagePaste } = api.__test
+  imageFilesOf, handleImagePaste,
+  quoteContextOf, sanitizeHeaderText, countOccurrences } = api.__test
 
 test('roleText / anchorLabelOf：轮次与角色文案', () => {
   assert.equal(roleText('assistant-step'), 'DSH 回复')
@@ -1890,4 +1891,87 @@ test('handleImagePaste：没有图片时不拦粘贴，有图片时拦下并回�
   assert.equal(notes.length, 1)
   assert.equal(notes[0].ok, false)
   assert.ok(notes[0].text.includes('主输入框'), '失败时要提示图片改粘到主输入框')
+})
+
+test('buildQuoteHeader：同一条消息里重复出现时补上文/下文，只有一处时不加', () => {
+  // 重复出现（采集阶段算出来的上下文）
+  const withCtx = buildQuoteHeader({ turn: 2, kind: 'assistant-step', ctxBefore: '如果你确实想省空间，可以', ctxAfter: '，但要保留展开按钮。' }, 1)
+  assert.equal(withCtx, '【批注 1 · 第3轮 · DSH 回复 · 上文「如果你确实想省空间，可以」 · 下文「，但要保留展开按钮。」】')
+  // 只出现一次：位置行保持原样（不引入噪音）
+  const plain = buildQuoteHeader({ turn: 2, kind: 'assistant-step' }, 2)
+  assert.equal(plain, '【批注 2 · 第3轮 · DSH 回复】')
+})
+
+test('buildQuoteHeader：上下文在「文件 · 路径」之前，路径仍在位置行末尾', () => {
+  const header = buildQuoteHeader({ filePath: 'D:\\ws\\预算.xlsx', excel: { sheet: 'Sheet1', ref: 'B2:D7' }, ctxBefore: '前文', ctxAfter: '后文' }, 3)
+  assert.ok(header.indexOf('上文「前文」') > 0, header)
+  assert.ok(header.endsWith(':Sheet1!B2:D7】'), header)
+  // 逗号上下文不影响 docSource 解析
+  const parsed = parseDocSourceHeader(header + '（请按「Annotation 1：」…逐条回应）')
+  assert.equal(parsed.path, 'D:\\ws\\预算.xlsx')
+  assert.equal(parsed.path.indexOf('B2:D7'), -1)
+})
+
+test('sanitizeHeaderText：位置行里不能出现 】/【 和换行', () => {
+  assert.equal(sanitizeHeaderText('a】b【c'), 'a〕b〔c')
+  assert.equal(sanitizeHeaderText('  多行\n文字   带   空格 '), '多行 文字 带 空格')
+  assert.equal(sanitizeHeaderText(null), '')
+})
+
+test('countOccurrences：统计非重叠出现次数', () => {
+  assert.equal(countOccurrences('把引用块收进 chip，之后又把引用块收进 chip', '把引用块收进 chip'), 2)
+  assert.equal(countOccurrences('aaa', 'aa'), 1)
+  assert.equal(countOccurrences('abc', 'z'), 0)
+  assert.equal(countOccurrences('abc', ''), 0)
+  assert.equal(countOccurrences(null, 'x'), 0)
+})
+
+test('quoteContextOf：没有 DOM（无 document/Range）时安全返回 null', () => {
+  assert.equal(quoteContextOf(null, null, 'x'), null)
+  assert.equal(typeof quoteContextOf({}, { startContainer: null, startOffset: 0 }, 'x'), 'object')
+})
+
+test('renderAnnotationBlock：带上下文的条目，位置行里能看到上文/下文，原文行不受影响', () => {
+  const block = renderAnnotationBlock({ turn: 1, kind: 'assistant-step', ctxBefore: '上文片段', ctxAfter: '下文片段', quote: '重复的原句', comment: '这条再压一下' }, 1, { instruction: true })
+  const [header, quote] = block.split('\n')
+  assert.ok(header.indexOf('上文「上文片段」') > 0, header)
+  assert.ok(header.indexOf('（请按「Annotation 1：」') > 0, header)
+  assert.equal(quote, '重复的原句')
+  assert.ok(block.endsWith('批注：这条再压一下'))
+})
+
+test('renumberAnnotationsInDraft：重编号时保留上下文，只换编号', () => {
+  const draft = '【批注 7 · 第3轮 · DSH 回复 · 上文「前一句」 · 下文「后一句」】\n重复的原句\n\n批注：x'
+  const out = renumberAnnotationsInDraft(draft)
+  assert.ok(out.indexOf('【批注 1 · 第3轮 · DSH 回复 · 上文「前一句」 · 下文「后一句」') === 0, out)
+})
+
+test('quoteContextOf：只在原文出现 ≥2 次时给上下文，且截取前后各 12 字', () => {
+  const body = '先说结论。把引用块收进 chip，很有用。结尾又提到把引用块收进 chip 一次。'
+  const q = '把引用块收进 chip'
+  const first = body.indexOf(q)
+  const second = body.indexOf(q, first + 1)
+  const row = { textContent: body }
+  const hadDoc = globalThis.document
+  globalThis.document = {
+    createRange() {
+      let off = 0
+      return {
+        selectNodeContents() {},
+        setEnd(_node, offset) { off = offset },
+        toString() { return body.slice(0, off) },
+      }
+    },
+  }
+  try {
+    const ctx = quoteContextOf(row, { startContainer: {}, startOffset: second }, q)
+    assert.ok(ctx, '第二次出现应带上下文')
+    assert.ok(ctx.before.length > 0 && ctx.after.length > 0, JSON.stringify(ctx))
+    assert.ok(ctx.before.length <= 12 && ctx.after.length <= 12, JSON.stringify(ctx))
+    // 只出现一次（含找不到）→ 不给上下文，位置行保持干净
+    assert.equal(quoteContextOf(row, { startContainer: {}, startOffset: first }, '只出现一次的片段'), null)
+  } finally {
+    if (hadDoc === undefined) delete globalThis.document
+    else globalThis.document = hadDoc
+  }
 })
