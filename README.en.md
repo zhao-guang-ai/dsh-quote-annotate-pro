@@ -69,6 +69,22 @@ In one sentence: **a quote is part of the conversation and should not be hidden.
 > problems, adapts 2 further interface changes, and adds 3 capabilities. Still MIT — see [LICENSE](./LICENSE).
 > Full write-up: [SUMMARY.md](./SUMMARY.md) (Chinese).
 
+### Disambiguating a repeated quote (0.5.7)
+
+![Context in the source header](./docs/images/context-header-0.5.7.gif)
+
+When the same sentence appears two or three times in one reply, the old header only said "annotation No. · turn",
+so the model had to guess which occurrence you meant. From 0.5.7 the header adds 12 characters of context
+**only when the quoted text appears two or more times** in that message (a single occurrence keeps the plain header):
+
+```
+【Annotation 1 · Turn 3 · DSH reply · before「…」 · after「…」】
+```
+
+A/B run against the real model: the old format pointed at the wrong occurrence both times (confidence: low);
+the new format got it right both times (confidence: high).
+The context sits before the `File · path` segment, so `:L12` / `:p3` / `:Sheet1!B2:D7` parsing and jump-back are unaffected.
+
 ## Install
 
 ```sh
