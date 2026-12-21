@@ -12,7 +12,7 @@
     "reference",
     "anchor"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -34,7 +34,8 @@
     "README.en.md",
     "SUMMARY.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "LICENSE-MIT"
   ],
   "repository": {
     "type": "git",

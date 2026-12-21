@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/dsh-quote-annotate-pro?color=2ea44f&label=npm)](https://www.npmjs.com/package/dsh-quote-annotate-pro)
 [![ci](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/zhao-guang-ai/badge.svg)](https://hub.xerj.org/contributors/zhao-guang-ai)
 
 ![Select, annotate, quote: the quote block stays visible in the composer and in sent messages, and one click takes you back to the source](./docs/images/01-hero.png)
@@ -66,7 +66,7 @@ In one sentence: **a quote is part of the conversation and should not be hidden.
 
 > An enhanced fork of [`dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate) (MIT, by wangwei-wade).
 > Upstream v0.1.1 **fails silently** on **DSH 0.2.0-rc.2** (loads without error, registers no UI at all). This fork fixes 4 compatibility
-> problems, adapts 2 further interface changes, and adds 3 capabilities. Still MIT — see [LICENSE](./LICENSE).
+> problems, adapts 2 further interface changes, and adds 3 capabilities. Earlier releases were MIT; since 2026-12-21 new work is released under MITNC-1.0 — see [LICENSE](./LICENSE); MIT notices for upstream and third-party contributions are kept in [LICENSE-MIT](./LICENSE-MIT).
 > Full write-up: [SUMMARY.md](./SUMMARY.md) (Chinese).
 
 ### Disambiguating a repeated quote (0.5.7)
@@ -172,4 +172,9 @@ Trusted Publisher configured on npm: `zhao-guang-ai` / `dsh-quote-annotate-pro` 
 
 ## License
 
-MIT — see [LICENSE](./LICENSE). Upstream: [`wangwei-wade/dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate) (MIT, © 2026 wangwei-wade).
+**MITNC-1.0 (MIT + NO CLAUDE)** — see [LICENSE](./LICENSE) (text from [the-shop/mitnc](https://github.com/the-shop/mitnc)). Anthropic, PBC, its affiliates, personnel and agents acting for it, and its crawlers, training/evaluation pipelines, models and products (including Claude and Claude Code) are granted no rights, with text-and-data-mining rights reserved; everyone else keeps MIT-style rights to use, modify, distribute and sell. SPDX: `LicenseRef-MITNC-1.0`. Source-available, not OSI Open Source.
+
+- Releases up to and including 0.5.8 (including npm tarballs already published) remain MIT; MIT grants already made are not revoked.
+- Portions merged from upstream and contributors under MIT (upstream wangwei-wade, DoggyHU, Jayden-27, pranas, …) keep their original MIT notice and text in [LICENSE-MIT](./LICENSE-MIT); this change covers only what the maintainer can license.
+
+Upstream: [`wangwei-wade/dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate) (MIT, © 2026 wangwei-wade).

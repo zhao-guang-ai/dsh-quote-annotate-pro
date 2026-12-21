@@ -2,6 +2,13 @@
 
 本项目的所有重要变更都记在这里。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 未发布 — 许可变更为 MITNC-1.0（2026-12-21）
+
+- 自 2026-12-21 起，本项目新增部分与整体发布改用 **MITNC-1.0（MIT + NO CLAUDE）**：对 Anthropic, PBC 及其关联方、代表其行事的员工与代理、以及其爬虫 / 训练 / 评估管线 / 模型 / 产品（含 Claude、Claude Code 等）不授予任何权利，并保留文本与数据挖掘权；其余所有人仍按 MIT 式条款使用、修改、分发、销售。
+- 许可证全文见 [LICENSE](./LICENSE)（文本取自 [the-shop/mitnc](https://github.com/the-shop/mitnc)），SPDX：`LicenseRef-MITNC-1.0`。
+- **0.5.8 及更早版本**（含 npm 已发布 tarball）仍按 MIT 授权；上游 wangwei-wade 与贡献者（DoggyHU、Jayden-27、pranas 等）在 MIT 下合入部分的原始声明保留在 [LICENSE-MIT](./LICENSE-MIT)。
+- 同步更新：`package.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`、`files` 加入 `LICENSE-MIT`；中英文 README 的徽章与许可说明；`lib/client.js`、`lib/index.js` 顶部加 SPDX 标识。
+
 ## 0.5.8 — 慢速划词时「批注」气泡不再跑出来挡住正文
 
 - **现象**：按住鼠标慢慢拖选一段文字时，气泡会在拖动过程中冒出来、停在半路，压住正在划的正文，

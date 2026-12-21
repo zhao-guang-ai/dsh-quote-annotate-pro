@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/dsh-quote-annotate-pro?color=2ea44f&label=npm)](https://www.npmjs.com/package/dsh-quote-annotate-pro)
 [![ci](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/zhao-guang-ai/badge.svg)](https://hub.xerj.org/contributors/zhao-guang-ai)
 
 ![划词批注与引用：输入框和已发送消息里的引用块，点一下跳回原文](./docs/images/01-hero.png)
@@ -180,7 +180,7 @@ sidebar-editor）和聊天输入框里的选区仍然不会弹气泡——保持
 
 > 这是 [`dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate)（MIT，作者 wangwei-wade）的增强 fork。
 > 上游 v0.1.1 在 **DSH 0.2.0-rc.2** 上会**静默失效**（既不报错也不注册任何 UI），本 fork 修掉了 4 个兼容性问题，
-> 并补上了 3 项能力；另有 2 个接口变化（当前会话、chip DOM 定位）一并适配。许可仍为 MIT，见 [LICENSE](./LICENSE)。
+> 并补上了 3 项能力；另有 2 个接口变化（当前会话、chip DOM 定位）一并适配。早期版本以 MIT 发布；自 2026-12-21 起新增部分以 MITNC-1.0 发布，见 [LICENSE](./LICENSE)，上游与第三方贡献的 MIT 声明保留在 [LICENSE-MIT](./LICENSE-MIT)。
 > 完整汇总见 [SUMMARY.md](./SUMMARY.md)。
 
 ## 工作原理
@@ -333,10 +333,14 @@ turnTail:render                                     回合尾部按钮取文
 
 ## 许可与来源
 
-MIT，见 [LICENSE](./LICENSE)。
+**MITNC-1.0（MIT + NO CLAUDE）**，见 [LICENSE](./LICENSE)（文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)）。
+对 Anthropic, PBC 及其关联方、代表其行事的员工与代理、以及其爬虫/训练/评估管线/模型/产品（含 Claude、Claude Code 等）不授予任何权利，并保留文本与数据挖掘权；其余任何人仍可按 MIT 式条款使用、修改、分发与销售。SPDX：`LicenseRef-MITNC-1.0`。属于 source-available，不是 OSI 开源许可。
+
+- **0.5.8 及更早版本**的发布物（含 npm 上已发布的 tarball）仍按 MIT 授权；已发出的 MIT 授权不因此撤回。
+- 上游与贡献者在 MIT 下合入的部分（上游 wangwei-wade、DoggyHU、Jayden-27、pranas 等）的原始 MIT 声明与许可文本保留在 [LICENSE-MIT](./LICENSE-MIT)；本次变更只覆盖本项目维护者可授权的部分。
 
 - 上游：[`wangwei-wade/dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate) v0.1.1（MIT，© 2026 wangwei-wade）
-- 本 fork：修复其在 **DSH 0.2.0-rc.2** 上的 6 个兼容性问题，并补充引用定位相关能力，同样以 MIT 发布
+- 本 fork：修复其在 **DSH 0.2.0-rc.2** 上的 6 个兼容性问题，并补充引用定位相关能力；最初以 MIT 发布（0.5.8 及更早版本仍为 MIT，自 2026-12-21 起改为 MITNC-1.0）
 - 文档预览批注原型：[`DoggyHU/dsh-quote-annotate-pro`](https://github.com/DoggyHU/dsh-quote-annotate-pro)（MIT，2026-10），0.4.0 中重做并合并，保留署名
 - 深色模式适配与多行批注修复：[PR #3](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/pull/3) by [@Jayden-27](https://github.com/Jayden-27)，0.4.1 中合入
 - Excel 预览选区批注：[PR #4](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/pull/4) by [@DoggyHU](https://github.com/DoggyHU)，0.4.2 中合入
