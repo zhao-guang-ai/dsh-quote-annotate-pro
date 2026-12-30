@@ -1521,7 +1521,8 @@ function selectionFixture({ previewOpen = true, previewEditable = false, compose
     cancelAnimationFrame: (id) => frames.delete(id),
   })
   const React = {
-    useSyncExternalStore() {}, useEffect() {}, useState: () => [0, () => {}],
+    // 真 React 会把 getSnapshot() 的结果交回组件；桩也必须返回，否则组件读到 undefined
+    useSyncExternalStore(_subscribe, getSnapshot) { return typeof getSnapshot === 'function' ? getSnapshot() : undefined }, useEffect() {}, useState: () => [0, () => {}],
     useLayoutEffect() {}, useRef: () => ({ current: null }),
     useCallback: (fn) => fn, useMemo: (fn) => fn(),
     createElement: (type, props, ...children) => ({ type, props, children }),
@@ -1539,6 +1540,13 @@ function selectionFixture({ previewOpen = true, previewEditable = false, compose
   const toolbar = () => components.get('quote-pro-selection-toolbar')({})
   return {
     message, own, quote, comment, preview, composer, app, toolbar, dispose,
+    // 「并入宿主原生划词浮窗」那颗开关（默认关），以及原生条目 / 快捷回复条目
+    // 气泡上那三枚快捷回复图标（默认 ✅ ❓ ❌）
+    quickReplies: () => api.__test.quickRepliesSnapshot(),
+    setQuickReplyIcon: (i, v) => api.__test.setQuickReplyIcon(i, v),
+    setQuickReplyText: (i, v) => api.__test.setQuickReplyText(i, v),
+    setQuickReplySend: (i, v) => api.__test.setQuickReplySend(i, v),
+    draft: () => null,
     select(start, end = start, commonAncestor = start.parentElement, backward = false) {
       const range = {
         startContainer: start, endContainer: end, commonAncestorContainer: commonAncestor,
@@ -1552,6 +1560,7 @@ function selectionFixture({ previewOpen = true, previewEditable = false, compose
       for (const [id, fn] of frames) { frames.delete(id); fn() }
       return toolbar()
     },
+    editorItem: () => api.__test.editorStore.item,
   }
 }
 
@@ -1611,11 +1620,137 @@ test('read-only and editable document previews still offer annotations', () => {
   }
 })
 
+// 只看注册：slots.inject / slots.register 的入参，不渲染任何组件
+function pillRegistrationFixture({ hasSlot = true, localeActive = 'zh-CN' } = {}) {
+  const components = new Map()
+  const registrations = []
+  const injected = []
+  let spec
+  runInNewContext(SOURCE, {
+    window: { __ModuleLoader__: { load: (value) => { spec = value } }, getSelection: () => null, innerWidth: 1280, innerHeight: 800 },
+    document: { body: {}, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} },
+    console: { log() {}, error() {} }, setTimeout: () => 0, clearTimeout() {},
+  })
+  const React = {
+    // 真 React 会把 getSnapshot() 的结果交回组件；桩也必须返回，否则组件读到 undefined
+    useSyncExternalStore(_subscribe, getSnapshot) { return typeof getSnapshot === 'function' ? getSnapshot() : undefined }, useEffect() {}, useState: () => [0, () => {}],
+    useLayoutEffect() {}, useRef: () => ({ current: null }),
+    useCallback: (fn) => fn, useMemo: (fn) => fn(),
+    createElement: (type, props, ...children) => ({ type, props, children }),
+  }
+  const api = spec.factory(() => React)
+  const slots = {
+    // 老宿主没这个槽：inject 的 cb 从不触发
+    inject: (name, register) => { injected.push(name); return hasSlot || name !== 'conversation.chat.selection-actions' ? register() : undefined },
+    register: (options, component) => { registrations.push(options); components.set(options.id, component) },
+  }
+  api.apply({
+    get: (name) => name === 'slots' ? slots
+      : name === 'locale' ? { getLocale: () => ({ active: localeActive }), subscribe: () => () => {} }
+      : undefined,
+    effect() {},
+  })
+  return { api, components, registrations, injected }
+}
+
+test('撤销「并入宿主原生划词浮窗」：不 inject 选区子槽、不注册任何原生条目，源码里也不留残骸', () => {
+  const zh = pillRegistrationFixture({ localeActive: 'zh-CN' })
+  assert.equal(zh.injected.includes('conversation.chat.selection-actions'), false,
+    '不该再 inject 宿主的选区子槽，实际 inject 了：' + zh.injected.join(','))
+  assert.ok(zh.registrations.every((item) => item.name !== 'conversation.chat.selection-actions'), '不该有任何挂在选区子槽上的条目')
+  const ids = [...zh.components.keys()]
+  assert.ok(ids.every((id) => id !== 'quote-pro-annotate' && !String(id).startsWith('quote-pro-quick')),
+    '原生浮窗里那颗「批注」和 4 条快捷回复条目都不该存在：' + ids.join(','))
+  // 撤销不能顺手把自家的东西弄丢
+  assert.ok(zh.injected.includes('shell.overlay'), 'shell.overlay 照旧 inject')
+  assert.ok(ids.includes('quote-pro-selection-toolbar'), '自有气泡照旧注册在 shell.overlay 上')
+  // 老宿主本来就没这个槽：结果一致（本来就不该出现条目）
+  const legacy = pillRegistrationFixture({ hasSlot: false, localeActive: 'en-US' })
+  assert.equal(legacy.injected.includes('conversation.chat.selection-actions'), false)
+  // 源码级残留检查：这几样一旦复活，说明"并入原生浮窗"那套又回来了
+  for (const gone of ['pill:annotate', 'pill:merge', 'pillMerge', 'selection-actions', 'nativePillMounted',
+    'ownToolbarYieldsToNativePill', 'QUICK_REPLY_ENTRIES', 'quickReplyPill', 'dshq-pill-annotate', 'this.chat', 'chat: !!anchorKey']) {
+    assert.equal(SOURCE.includes(gone), false, '撤销残留：源码里还能看到 ' + gone)
+  }
+})
+
+/** 从渲染出来的气泡里按顺序捞出那几枚快捷回复图标按钮 */
+function quickNodes(node, out = []) {
+  if (Array.isArray(node)) { for (const child of node) quickNodes(child, out); return out }
+  if (!node || typeof node !== 'object') return out
+  if (node.props && String(node.props.className || '').split(' ').includes('dshq-quick')) out.push(node)
+  quickNodes(node.children, out)
+  return out
+}
+
+test('自有气泡里的快捷回复：只有图标没有文字，文字走 aria-label / title；文字清空那枚不画、图标空回落默认', () => {
+  const f = selectionFixture()
+  try {
+    const bubble = f.select(f.message)
+    assert.equal(bubble.props.className, 'dshq-toolbar', '聊天选区照旧摆自己的气泡（不再让位给宿主浮窗）')
+    assert.equal(f.select(f.preview).props.className, 'dshq-toolbar', '文档预览也照旧')
+    let quick = quickNodes(bubble)
+    assert.deepEqual(quick.map((n) => n.children.join('')), ['✅', '❓', '❌'], '三枚按钮上只有图标')
+    assert.deepEqual(quick.map((n) => n.props['aria-label']), ['批准', '这是什么？', '这里不对，请修正'], '读屏念出来的是要说的话')
+    assert.deepEqual(quick.map((n) => n.props.title), ['批准：只填进输入框', '这是什么？：只填进输入框', '这里不对，请修正：只填进输入框'], '悬停说明默认只填输入框')
+    assert.ok(quick.every((n) => n.props.type === 'button'), '是按钮（在表单里也不能触发提交）')
+    assert.ok(quick.every((n) => String(n.props.className).split(' ').includes('dshq-quick')), '类名一致，样式才吃得到')
+    assert.ok(quick.every((n) => typeof n.props.onMouseDown === 'function'), '按下先 preventDefault，否则选区被抢、读不到原文')
+    // 「批注」和 ✕ 仍在原位，三枚图标排在 ✕ 之后
+    const kids = bubble.children
+    assert.ok(String(kids[1].props.className).includes('dshq-bubble-cta'), '第 2 颗仍是「批注」')
+    assert.equal(kids[2].children.join(''), '✕', '第 3 颗仍是 ✕')
+    assert.equal(quickNodes(kids.slice(0, 3)).length, 0, '「批注」与 ✕ 之前没有快捷回复')
+    assert.equal(quickNodes(kids.slice(3)).length, 3, '三枚图标都在 ✕ 之后')
+    // 文字清空 → 这枚整个不出现（连按钮都不留，也不留占位）
+    f.setQuickReplyText(1, '')
+    quick = quickNodes(f.select(f.message))
+    assert.deepEqual(quick.map((n) => n.children.join('')), ['✅', '❌'], '中间那枚文字清空后整枚消失')
+    // 图标留空 → 回落该位默认图标，不能出现一颗空按钮
+    f.setQuickReplyText(1, '继续')
+    f.setQuickReplyIcon(0, '   ')
+    assert.deepEqual(quickNodes(f.select(f.message)).map((n) => n.children.join('')), ['✅', '❓', '❌'], '图标空了用默认图标兜底')
+    // 图标按码点截到 4 个：👍🏽（基码 + 肤色修饰符）占 2 个码点，所以 5 枚被截成 2 枚，且不会切出半个码点
+    f.setQuickReplyIcon(0, '👍🏽👍🏽👍🏽👍🏽👍🏽')
+    const icon = quickNodes(f.select(f.message))[0].children.join('')
+    assert.equal(icon, '👍🏽👍🏽', '按码点截 4 个：' + JSON.stringify(icon))
+    assert.equal(Array.from(icon).length, 4, '上限是 4 个码点，不是 4 个 UTF-16 单元')
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/
+    assert.equal(loneSurrogate.test(icon), false, '截断不能切出孤立代理项（半个码点）')
+    // 截断点落在 emoji 中间时也只按码点走：a👍🏽b👍🏽 → 前 4 个码点 = a👍🏽b
+    f.setQuickReplyIcon(0, 'a👍🏽b👍🏽')
+    const icon2 = quickNodes(f.select(f.message))[0].children.join('')
+    assert.equal(icon2, 'a👍🏽b', '码点截断：' + JSON.stringify(icon2))
+    assert.equal(loneSurrogate.test(icon2), false, '这一刀同样不能切坏码点')
+    // 勾上「直接发送」→ 类名多一圈描边，读屏与悬停都说会直接发
+    f.setQuickReplySend(2, true)
+    quick = quickNodes(f.select(f.message))
+    assert.ok(String(quick[2].props.className).includes('dshq-quick-send-now'), '勾上后视觉上看得出来')
+    assert.equal(quick[2].props['aria-label'], '这里不对，请修正（直接发送）')
+    assert.equal(quick[2].props.title, '这里不对，请修正：点一下直接发送')
+    assert.equal(String(quick[1].props.className).includes('dshq-quick-send-now'), false, '没勾上的不会被带上下')
+  } finally { f.dispose() }
+})
+
+test('选区来源：聊天与文档预览都照常出气泡，输入框里选文字不出气泡', () => {
+  for (const previewOpen of [false, true]) {
+    const f = selectionFixture({ previewOpen })
+    try {
+      assert.equal(f.select(f.message).props.className, 'dshq-toolbar', '聊天消息选区照常摆自有工具条')
+      assert.equal(f.select(f.preview).props.className, 'dshq-toolbar', '文档预览照常')
+      assert.equal(f.select(f.own), null, '输入框选区仍然不摆')
+    } finally { f.dispose() }
+  }
+})
+
 // Exercise the registered components and their real event handlers without a browser.
-function annotationInsertionFixture({ bindingAvailable = true, failWrite = false } = {}) {
+function annotationInsertionFixture({ bindingAvailable = true, failWrite = false, noSubmit = false, submitThrows = false } = {}) {
   const components = new Map()
   const states = new Map()
   const calls = []
+  const setDraftArgs = []
+  const submitArgs = []
+  const fixtureOccurrences = []
   const sessionId = 'annotation-session'
   const sessionCtx = {}
   const path = '/notes/review.md'
@@ -1633,7 +1768,10 @@ function annotationInsertionFixture({ bindingAvailable = true, failWrite = false
     document, console: { log() {}, error() {} }, setTimeout: () => 0, clearTimeout() {},
   })
   const React = {
-    useSyncExternalStore() {}, useEffect() {}, useMemo: (fn) => fn(),
+    // 真 React 会把 getSnapshot() 的结果交回组件；桩也必须返回，否则组件读到 undefined
+    useSyncExternalStore(_subscribe, getSnapshot) { return typeof getSnapshot === 'function' ? getSnapshot() : undefined }, useEffect() {}, useMemo: (fn) => fn(),
+    // 气泡（SelectionToolbar）会排一条"量完真实尺寸再摆一次"的 layout effect；桩里跳过即可（不测摆位）
+    useLayoutEffect() {},
     useRef: (current) => ({ current }),
     useState(initial) {
       const index = cursor++
@@ -1651,17 +1789,24 @@ function annotationInsertionFixture({ bindingAvailable = true, failWrite = false
     return components.get(id)(props)
   }
   const input = {
-    state: { getSnapshot: () => ({ draft }) },
+    state: { getSnapshot: () => ({ draft, occurrences: fixtureOccurrences }) },
     setDraft(value) {
       if (failWrite) throw new Error('write refused')
-      draft = value
+      setDraftArgs.push(value)
+      draft = typeof value === 'string' ? value : String((value && value.text) || '')
       calls.push('setDraft')
     },
     focus() {
       assert.ok(render('quote-pro-annotation-editor').props.className.includes('hidden'), 'close the annotation editor before focusing')
       calls.push('focus')
     },
-    submit() { calls.push('submit') },
+    // 宿主输入框的发送口：SessionInput.submit(mode?, source?)。记下调用当时的草稿，才能核对"发出去的到底是哪段文字"
+    submit(mode, source) {
+      // 先记下"试过一次"，再决定抛不抛：才测得出"只试一次、不循环重发"
+      calls.push('submit')
+      if (submitThrows) throw new Error('host refused')
+      submitArgs.push({ draft, mode, source })
+    },
   }
   const slots = {
     inject: (_name, register) => register(),
@@ -1674,7 +1819,12 @@ function annotationInsertionFixture({ bindingAvailable = true, failWrite = false
       assert.equal(id, sessionId)
       return bindingAvailable ? { ctx: sessionCtx } : undefined
     } },
-    conversation: { input: { for: (ctx) => { assert.equal(ctx, sessionCtx); return input } } },
+    conversation: { input: { for: (ctx) => {
+      assert.equal(ctx, sessionCtx)
+      // 老宿主没这个发送口：只给填草稿的能力
+      if (noSubmit) { const { submit, ...rest } = input; return rest }
+      return input
+    } } },
   }
   api.apply({ get: (name) => services[name], effect() {} })
   const find = (tree, className) => {
@@ -1683,8 +1833,39 @@ function annotationInsertionFixture({ bindingAvailable = true, failWrite = false
     if (tree.props && (tree.props.className || '').split(' ').includes(className)) return tree
     return find(tree.children, className)
   }
-  return {
-    calls, input, render, find, draft: () => draft,
+  // 同一个类名可能有多枚（三枚快捷回复图标），要一次全捞
+  const findAll = (tree, className, out = []) => {
+    if (Array.isArray(tree)) { for (const child of tree) findAll(child, className, out); return out }
+    if (!tree || typeof tree !== 'object') return out
+    if (tree.props && (tree.props.className || '').split(' ').includes(className)) out.push(tree)
+    findAll(tree.children, className, out)
+    return out
+  }
+    return {
+      calls, input, render, find, findAll, draft: () => draft, setDraftArgs, submitArgs,
+      // 会话作用域探针：把 sessionId 回填给插件（快捷回复那条需要它来定位输入框）
+    probeSession() { return render('quote-pro-session-probe', { sessionId }) },
+    // 选区解析结果（轮次 / 角色 / 锚点）：快捷回复那颗的引用块位置信息就来自这里
+    showSel(info) { api.__test.selectionStore.show(info) },
+    selStore: api.__test.selectionStore,
+    // 屏上那条气泡还在不在（发送失败时不该清选区）
+    selVisible: () => api.__test.selectionStore.visible === true,
+    // 反馈提示（"没能直接发送…""已填好引用…"这类可读文案）
+    toast: () => api.__test.toastStore,
+    rect,
+    setDraft(text) { draft = text },
+      // 自有气泡（选区工具条）本体，以及上面那三枚快捷回复图标（index 0..2）
+      bubble() { return render('quote-pro-selection-toolbar', {}) },
+      quickButtons() { return findAll(render('quote-pro-selection-toolbar', {}), 'dshq-quick') },
+    quickReplies: () => api.__test.quickRepliesSnapshot(),
+    quickRaw: () => api.__test.quickReplyRawSnapshot(),
+    setQuickReplyIcon: (i, v) => api.__test.setQuickReplyIcon(i, v),
+    setQuickReplyText: (i, v) => api.__test.setQuickReplyText(i, v),
+    setQuickReplySend: (i, v) => api.__test.setQuickReplySend(i, v),
+    editorOpen: () => !!api.__test.editorStore.item,
+    addOccurrence(offset, length, payload = {}) {
+      fixtureOccurrences.push({ occurrenceId: 'occ' + fixtureOccurrences.length, offset, length, ...payload })
+    },
     openChat(comment = '') {
       const chat = { nodes: new Map([['reply', {
         kind: 'assistant-step', anchorSeq: 1,
@@ -1974,4 +2155,628 @@ test('quoteContextOf：只在原文出现 ≥2 次时给上下文，且截取前
     if (hadDoc === undefined) delete globalThis.document
     else globalThis.document = hadDoc
   }
+})
+
+// ============ 回合尾部的「引用提问 / 引用回答」两颗按钮（插件详情页可关） ============
+// 这几条要真的渲染组件，所以自带一个最小 React 桩 —— 工厂里只用到 createElement / useMemo / useSyncExternalStore；
+// 每条用例都用 captured.factory(...) 另起一份模块实例，开关那份内存缓存不跨用例串味。
+const baseLocalStorage = globalThis.localStorage
+
+/** 插件内部会 console.log 诊断日志，自检里不需要这些噪音 */
+function withQuietConsole(fn) {
+  const saved = console.log
+  console.log = () => {}
+  try { return fn() } finally { console.log = saved }
+}
+
+const tailChatFixture = (turn) => {
+  const nodes = new Map([
+    ['u' + turn, { key: 'u' + turn, kind: 'user', anchorSeq: 1, data: { content: [{ type: 'text', text: '这一轮的问题原文' }] } }],
+    ['a' + turn, { key: 'a' + turn, kind: 'assistant-step', anchorSeq: 2, data: { turn, blocks: [{ kind: 'text', text: '这一轮的回答原文' }] } }],
+  ])
+  return { nodes, turnEnds: new Map(), locations: { getTurn: (t) => (t === turn ? ['u' + turn, 'a' + turn] : []) } }
+}
+const tailTurnProps = (turn) => ({ turn: { turn, end: { seq: 9 } }, seq: 3, sessionId: 'sess-tail', useChat: (sel) => sel(tailChatFixture(turn)) })
+
+function makeTailReact() {
+  const R = {
+    __hooks: { notified: [], off: [] },
+    createElement: (type, props, ...kids) => ({ type, props: props || {}, children: kids.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false) }),
+    useMemo: (fn) => fn(),
+    // 气泡（SelectionToolbar）那套组件还要用到这几个钩子；桩保持"无状态、无副作用"就够测订阅
+    useState: (init) => [init, () => {}],
+    useEffect() {}, useLayoutEffect() {},
+    useRef: (current) => ({ current: current === undefined ? null : current }),
+    useCallback: (fn) => fn,
+    useSyncExternalStore(subscribe, getSnapshot) {
+      const bucket = R.__hooks
+      const off = subscribe(() => { bucket.notified.push(getSnapshot()) })
+      if (typeof off === 'function') bucket.off.push(off)
+      return getSnapshot()
+    },
+  }
+  return R
+}
+/** 渲染一次；hooks.notified = 期间被"存储变了"通知到的快照（用来证明不刷新也能重渲染） */
+function renderTail(react, Component, props) {
+  react.__hooks = { notified: [], off: [] }
+  const node = withQuietConsole(() => Component(props))
+  return { node, hooks: react.__hooks }
+}
+/** 另起一份模块实例（工厂再跑一次），顺带压掉工厂启动时的诊断输出 */
+const makeTailInstance = (react) => withQuietConsole(() => captured.factory((name) => (name === 'react' ? react : {})).__test)
+/** 换掉 localStorage，返回一个能看盘上存了什么的句柄；用完必须 restore() */
+function useTailStorage(raw, opts = {}) {
+  const mem = new Map(raw === undefined ? [] : [[api.__test.TAIL_STORE_KEY, raw]])
+  globalThis.localStorage = opts.broken
+    ? { getItem() { throw new Error('SecurityError: storage disabled') }, setItem() { throw new Error('SecurityError: storage disabled') } }
+    : { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => { mem.set(k, String(v)) }, removeItem: (k) => { mem.delete(k) } }
+  if (opts.none) globalThis.localStorage = undefined
+  const disk = (key = api.__test.TAIL_STORE_KEY) => (mem.has(key) ? mem.get(key) : null)
+  return { mem, disk, restore: () => { globalThis.localStorage = baseLocalStorage } }
+}
+function tailWalk(node, out = []) {
+  if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out }
+  if (node && typeof node === 'object' && 'type' in node) {
+    out.push(node)
+    for (const c of node.children) tailWalk(c, out)
+  }
+  return out
+}
+const tailText = (node) => tailWalk(node).filter((el) => typeof el === 'string').join('')
+const tailButtons = (node) => tailWalk(node).filter((el) => el.type === 'button')
+const tailSwitchNodes = (node) => tailWalk(node).filter((el) => el.type === 'button' && el.props.role === 'switch')
+/** 卡片里那颗「本机诊断」开关（按 aria-label 认，位置变了也不受影响） */
+const diagSwitchOf = (node) => tailSwitchNodes(node).find((s) => String(s.props['aria-label'] || '').includes('127.0.0.1:47821'))
+/** 卡片里那颗「并入宿主原生划词浮窗」开关 */
+const mergeSwitchOf = (node) => tailSwitchNodes(node).find((s) => String(s.props['aria-label'] || '').includes('原生划词浮窗'))
+const tailInputNodes = (node) => tailWalk(node).filter((el) => el.type === 'input')
+/**
+ * 只看"注入了哪些样式"：起一份模块实例，把 apply 里登记的 effect 全跑一遍，
+ * document.createElement('style') 的 textContent 就是那段 CSS（真 DOM 才需要的 effect 抛错就忽略）。
+ */
+function styleFixture() {
+  const styles = []
+  const effects = new Map()
+  let spec
+  const document = {
+    body: {}, head: { appendChild() {}, removeChild() {} }, querySelectorAll: () => [],
+    createElement: (tag) => ({ tag, set textContent(v) { styles.push(String(v)) }, get textContent() { return '' } }),
+    addEventListener() {}, removeEventListener() {},
+  }
+  const window = {
+    __ModuleLoader__: { load: (value) => { spec = value } },
+    getSelection: () => null, innerWidth: 390, innerHeight: 780,
+    addEventListener() {}, removeEventListener() {},
+  }
+  runInNewContext(SOURCE, {
+    window, document, console: { log() {}, error() {} },
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+  })
+  const slots = { inject: (_name, register) => register(), register: () => {} }
+  const api = spec.factory(() => ({
+    createElement: () => null, useMemo: (fn) => fn(),
+    useSyncExternalStore: (_subscribe, getSnapshot) => (typeof getSnapshot === 'function' ? getSnapshot() : undefined),
+    useState: () => [0, () => {}], useEffect() {}, useLayoutEffect() {}, useRef: () => ({ current: null }), useCallback: (fn) => fn,
+  }))
+  api.apply({
+    get: (name) => name === 'slots' ? slots
+      : name === 'locale' ? { getLocale: () => ({ active: 'zh-CN' }), subscribe: () => () => {} }
+      : undefined,
+    effect: (fn, name) => effects.set(name, fn),
+  })
+  for (const fn of effects.values()) { try { fn() } catch (e) { /* 需要真 DOM 的 effect 忽略 */ } }
+  return { css: styles.join('\n'), api }
+}
+
+test('回合尾部：默认两颗引用按钮都渲染（新装/没设置过的用户无感）', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    assert.deepEqual(t.tailSwitchesSnapshot(), { quoteUser: true, quoteAssistant: true })
+    const r = renderTail(react, t.TurnQuoteActions, tailTurnProps(90))
+    assert.ok(r.node && r.node.props.className === 'dshq-tail', '两颗都在时应输出 .dshq-tail 容器')
+    const buttons = tailButtons(r.node)
+    assert.equal(buttons.length, 2, '默认应有两颗按钮')
+    assert.deepEqual(buttons.map(tailText), ['引用提问', '引用回答'])
+  } finally { store.restore() }
+})
+
+test('回合尾部开关：坏 JSON / 字段不是 boolean / 存储不可用 → 一律回落默认（两颗都在）', () => {
+    for (const raw of ['{不是 json', 'null', '"yes"', '{}', '{"quoteUser":"false","quoteAssistant":null}', '{"quoteUser":1,"quoteAssistant":0}']) {
+    const store = useTailStorage(raw)
+    try {
+      const react = makeTailReact()
+      const t = makeTailInstance(react)
+      assert.deepEqual(t.tailSwitchesSnapshot(), { quoteUser: true, quoteAssistant: true }, '读盘收敛：' + raw)
+      const buttons = tailButtons(renderTail(react, t.TurnQuoteActions, tailTurnProps(91)).node)
+      assert.deepEqual(buttons.map(tailText), ['引用提问', '引用回答'], '坏值不能让按钮凭空消失：' + raw)
+    } finally { store.restore() }
+  }
+  // localStorage 整个不可用（隐私模式：取值就抛 / 对象不存在）都不能崩
+  for (const opts of [{ broken: true }, { none: true }]) {
+    const store = useTailStorage(undefined, opts)
+    try {
+      const react = makeTailReact()
+      const t = makeTailInstance(react)
+      assert.deepEqual(t.tailSwitchesSnapshot(), { quoteUser: true, quoteAssistant: true })
+      const buttons = tailButtons(renderTail(react, t.TurnQuoteActions, tailTurnProps(92)).node)
+      assert.equal(buttons.length, 2)
+      // 存不下也不能抛：本次页面内仍然生效
+      assert.equal(t.setTailQuoteSwitch('user', false).quoteUser, false)
+      assert.equal(tailButtons(renderTail(react, t.TurnQuoteActions, tailTurnProps(93)).node).length, 1)
+    } finally { store.restore() }
+  }
+})
+
+test('插件详情页开关：关掉后那颗不渲染也不留占位，两颗都关连容器都不输出', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = captured.factory((name) => (name === 'react' ? react : {})).__test
+    // 卡片只认 view:'page'（宿主只以 page 渲染一次；summary 之类不占位）
+    assert.equal(renderTail(react, t.TailQuoteSettingsCard, { view: 'summary' }).node, null)
+    const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    assert.ok(card && card.type === 'div' && card.props.className === 'dshq-settings', 'view:page 时应输出设置卡片')
+    const switches = tailSwitchNodes(card)
+    assert.equal(switches.length, 6, '六颗开关（引用提问 / 引用回答 / 三颗快捷回复的直接发送 / 本机诊断）都带 role="switch"')
+    // 快捷回复默认都不直接发送（先让用户自己看一眼再发），引用两颗与诊断默认开
+    assert.deepEqual(switches.map((s) => s.props['aria-checked']), [true, true, false, false, false, true],
+      '默认：引用两颗开、三颗直接发送都关、诊断开')
+    assert.ok(tailText(card).includes('当前这台浏览器'), '说明行要写明只存当前浏览器')
+    // 「并入原生划词浮窗」那颗开关已经撤销，卡片里不该再有它
+    assert.equal(switches.some((s) => String(s.props['aria-label'] || '').includes('原生划词浮窗')), false, '不该再有「并入原生划词浮窗」开关')
+    assert.deepEqual(switches.map((s) => String(s.props['aria-label'] || '')).filter((s) => s.includes('快捷回复')),
+      ['快捷回复 1：点一下直接发送', '快捷回复 2：点一下直接发送', '快捷回复 3：点一下直接发送'])
+    // 三行快捷回复：每行一个图标框 + 一个文字框 + 一颗开关；输入框沿用即时写盘，没有 Save
+    const fields = tailWalk(card).filter((el) => el.type === 'div' && el.props.className === 'dshq-settings-field')
+    assert.equal(fields.length, 3, '三行快捷回复')
+    const inputs = tailInputNodes(card)
+    assert.equal(inputs.length, 6, '三行各两个输入框')
+    assert.deepEqual(inputs.filter((i) => String(i.props.className).includes('dshq-quick-icon-input')).length, 3, '图标框用窄的图标类')
+    assert.deepEqual(inputs.map((i) => i.props['aria-label']),
+      ['快捷回复 1 图标', '快捷回复 1 文字', '快捷回复 2 图标', '快捷回复 2 文字', '快捷回复 3 图标', '快捷回复 3 文字'])
+    assert.deepEqual(inputs.filter((i, k) => k % 2 === 0).map((i) => i.props.value), ['✅', '❓', '❌'], '图标框里是默认图标')
+    assert.deepEqual(inputs.filter((i, k) => k % 2 === 1).map((i) => i.props.value), ['批准', '这是什么？', '这里不对，请修正'], '文字框里是默认文案')
+    assert.deepEqual(inputs.map((i) => i.props.maxLength), [16, 200, 16, 200, 16, 200], '图标框 16、文字框 200')
+    assert.ok(inputs.every((i) => typeof i.props.placeholder === 'string' && i.props.placeholder !== ''), '每格都有 placeholder，知道该填什么')
+    // 这一行里有输入框：所以不做"整行可点"，只有开关本体翻转（否则点输入框会把开关顺带翻了）
+    assert.ok(fields.every((row) => typeof row.props.onClick !== 'function'), '快捷回复那一行不能整行可点')
+    // 勾上第 2 颗「直接发送」：即时写盘（另一份存储键），再画出来的气泡当场带上下
+    switches[3].props.onClick()
+    assert.equal(JSON.parse(store.disk(t.PILL_QUICK_REPLIES_KEY))[1].send, true, '勾一下即时写盘')
+    assert.equal(t.quickRepliesSnapshot()[1].send, true, '内存里的快照同步跟上')
+    // 改图标 / 文字：写的是原文（空格照留），生效值在读取侧收敛
+    inputs[1].props.onChange({ target: { value: '  这个方案再想想  ' } })
+    assert.equal(JSON.parse(store.disk(t.PILL_QUICK_REPLIES_KEY))[0].text, '  这个方案再想想  ', '存原文，不吞空格')
+    assert.equal(t.quickRepliesSnapshot()[0].text, '这个方案再想想', '读取侧 trim 后才生效')
+    inputs[0].props.onChange({ target: { value: '👍🏽' } })
+    assert.equal(t.quickRepliesSnapshot()[0].icon, '👍🏽', '图标即时生效')
+
+    // 关掉「引用提问」：tail 里只剩「引用回答」，且 .dshq-tail 容器里没有被占位的空节点
+    switches[0].props.onClick()
+    assert.equal(store.disk(), JSON.stringify({ quoteUser: false, quoteAssistant: true }), '点一下即时写盘')
+    let buttons = tailButtons(renderTail(react, t.TurnQuoteActions, tailTurnProps(94)).node)
+    assert.deepEqual(buttons.map(tailText), ['引用回答'])
+
+    // 再关掉「引用回答」：整条 tail 不渲染（不留空行）
+    const card2 = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    tailSwitchNodes(card2)[1].props.onClick()
+    assert.equal(store.disk(), JSON.stringify({ quoteUser: false, quoteAssistant: false }))
+    assert.equal(renderTail(react, t.TurnQuoteActions, tailTurnProps(95)).node, null, '两颗都关时不输出容器')
+
+    // 只留一颗的反向组合：关「引用回答」保留「引用提问」
+    const store2 = useTailStorage(JSON.stringify({ quoteUser: true, quoteAssistant: false }))
+    try {
+      const react2 = makeTailReact()
+      const t2 = makeTailInstance(react2)
+      assert.deepEqual(tailButtons(renderTail(react2, t2.TurnQuoteActions, tailTurnProps(96)).node).map(tailText), ['引用提问'])
+    } finally { store2.restore() }
+  } finally { store.restore() }
+})
+
+test('设置卡片手机化：整行至少 32px 热区、开关 46×28、输入框 30px，颜色只用宿主变量', () => {
+  const f = styleFixture()
+  assert.ok(f.css.includes('.dshq-settings-row'), '应注入设置卡片的样式')
+  assert.match(f.css, /\.dshq-settings-row\{[^}]*min-height:\s*32px/, '开关行至少 32px 高（整行可点）')
+  assert.match(f.css, /\.dshq-settings-row\{[^}]*cursor:\s*pointer/, '开关行有 pointer 光标，看得出可点')
+  assert.match(f.css, /\.dshq-switch\{[^}]*width:\s*46px/, '开关本体宽 46px')
+  assert.match(f.css, /\.dshq-switch\{[^}]*height:\s*28px/, '开关本体高 28px')
+  assert.match(f.css, /\.dshq-switch\{[^}]*box-sizing:\s*border-box/, '开关用 border-box，边框不吃尺寸')
+  assert.match(f.css, /\.dshq-switch-knob\{[^}]*width:\s*22px/, '圆点 22px')
+  assert.match(f.css, /\.dshq-switch-knob\{[^}]*margin-left:\s*3px/, '圆点留 3px 起始边距')
+  assert.match(f.css, /\.dshq-switch-on \.dshq-switch-knob\{[^}]*translateX\(18px\)/, '开启时圆点走 18px，不出轨道')
+  assert.match(f.css, /\.dshq-settings-field\{[^}]*min-height:\s*32px/, '快捷回复那一行也有 32px 热区')
+  assert.match(f.css, /\.dshq-settings-input\{[^}]*height:\s*30px/, '输入框 30px 高')
+  assert.match(f.css, /\.dshq-settings-input\{[^}]*min-width:\s*0/, '输入框可收缩，窄屏不撑破')
+  const found = []
+  for (const m of f.css.matchAll(/var\(--dsw-[a-z0-9-]+/g)) found.push(m[0].slice(4))
+  const cssVars = [...new Set(found)].filter((v) => !v.startsWith('--dsw-alias-'))
+  assert.deepEqual(cssVars, [], '只用宿主 --dsw-alias-* 变量，越界的有：' + cssVars.join(','))
+  const hardcoded = [...f.css.matchAll(/(?:background|color|border-color):\s*#[0-9a-fA-F]{3,8}/g)]
+  assert.equal(hardcoded.length, 0, '新样式不该写死颜色')
+})
+
+test('开关翻转后回合尾部立即重渲染：订阅链路有效，不用刷新页面', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    // 先渲染一次（此时订阅已挂上），再从卡片那颗开关关掉「引用提问」
+    const first = renderTail(react, t.TurnQuoteActions, tailTurnProps(97))
+    assert.equal(tailButtons(first.node).length, 2)
+    const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    tailSwitchNodes(card)[0].props.onClick()
+    // 通知回调（宿主 useSyncExternalStore 注册的 onStoreChange）确实被叫醒，且带的是新快照
+    const notified = first.hooks.notified.filter((s) => s && typeof s.quoteUser === 'boolean')
+    assert.ok(notified.length > 0, 'tail 组件的订阅没有被通知')
+    assert.equal(notified[0].quoteUser, false, '通知里的快照应已是关掉后的值')
+    // 重渲染后那颗真的没了（另一颗仍在）
+    assert.deepEqual(tailButtons(renderTail(react, t.TurnQuoteActions, tailTurnProps(98)).node).map(tailText), ['引用回答'])
+    for (const off of first.hooks.off) off()
+    t.setTailQuoteSwitch('user', true)
+    assert.deepEqual(tailButtons(renderTail(react, t.TurnQuoteActions, tailTurnProps(99)).node).map(tailText), ['引用提问', '引用回答'])
+  } finally { store.restore() }
+})
+
+test('本机诊断开关：默认开（发往 127.0.0.1:47821），卡片第三颗关掉后一个请求都不发，再开当场恢复', async () => {
+  const store = useTailStorage()
+  const savedFetch = globalThis.fetch
+  const sent = []
+  globalThis.fetch = (url, init) => { sent.push({ url, body: init && init.body }); return Promise.resolve({ ok: true }) }
+  const pings = () => sent.filter((s) => /\/ping$/.test(s.url)).length
+  const postList = () => sent.filter((s) => !/\/ping$/.test(s.url))
+  const posts = () => postList().length
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    await new Promise((r) => setTimeout(r, 0)) // 让启动那次 ping 落定（探测成功后会把启动期排队的日志刷出去）
+    assert.equal(t.diagSwitchSnapshot(), true, '诊断默认开')
+    assert.equal(t.DIAG_URL, 'http://127.0.0.1:47821/dsh-quote-pro', '本机地址固定')
+    assert.equal(pings(), 1, '默认开时启动会探测一次本机端口')
+    const basePosts = posts()
+    assert.ok(basePosts >= 1, '启动期排队的 module:materialized 应在探测成功后刷出去')
+    withQuietConsole(() => t.report('diag-on', 'hello'))
+    assert.equal(posts() - basePosts, 1, '默认开时应发一条诊断')
+    assert.equal(postList()[postList().length - 1].url, t.DIAG_URL)
+    assert.equal(postList()[postList().length - 1].body, 'diag-on hello')
+    const gatedPosts = posts()
+    const gatedPings = pings()
+
+    // 卡片上「本机诊断」那颗（role=switch，键盘可操作）关掉 → 即时生效 + 即时写盘
+    const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    assert.equal(tailSwitchNodes(card).length, 6, '引用两颗 + 快捷回复三颗直接发送 + 本机诊断')
+    diagSwitchOf(card).props.onClick()
+    assert.equal(t.diagSwitchSnapshot(), false)
+    assert.equal(store.disk(t.DIAG_STORE_KEY), JSON.stringify({ enabled: false }), '点一下即时写盘')
+    withQuietConsole(() => { t.report('diag-off', 'silent'); t.report('diag-off-2', 'silent') })
+    assert.equal(posts() - gatedPosts, 0, '关掉后不再发诊断日志')
+    assert.equal(pings() - gatedPings, 0, '关掉后连探测 ping 也不再发')
+
+    // 重新打开：不用刷新就恢复发送
+    const card2 = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    diagSwitchOf(card2).props.onClick()
+    await new Promise((r) => setTimeout(r, 0))
+    withQuietConsole(() => t.report('diag-back-on', 'again'))
+    assert.equal(posts() - gatedPosts, 1, '重新打开后即时恢复发送，不用刷新')
+    assert.equal(pings() - gatedPings, 1, '重新打开会立刻重新探测一次')
+
+    // 存成 false 的新实例：启动就不发；非法值一律回落默认（开）
+    assert.equal(t.normalizeDiagSwitch('{坏 json'), true)
+    assert.equal(t.normalizeDiagSwitch('{"enabled":"false"}'), true)
+    assert.equal(t.normalizeDiagSwitch('{"enabled":false}'), false)
+    store.mem.set(t.DIAG_STORE_KEY, JSON.stringify({ enabled: false }))
+    const coldPosts = posts()
+    const coldPings = pings()
+    const t2 = makeTailInstance(makeTailReact())
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(t2.diagSwitchSnapshot(), false, '盘上存着关掉 → 新页面仍是关掉')
+    withQuietConsole(() => t2.report('stored-off', 'silent'))
+    assert.equal(posts() - coldPosts, 0, '按盘上的设置继续关掉，一条都不发')
+    assert.equal(pings() - coldPings, 0, '按盘上的设置连探测都不发')
+  } finally { globalThis.fetch = savedFetch; store.restore() }
+})
+
+// 座名/key 写错 → 宿主查不到这张卡片；座不存在（老宿主）时也不能连累别的注册。
+test('注册接线：卡片挂 plugins.bundle.config（key=包名）；座不存在只是没卡片，其它注册照常', () => {
+  const store = useTailStorage()
+  try {
+    for (const hasSlot of [true, false]) {
+      const react = makeTailReact()
+      const mod = withQuietConsole(() => captured.factory((name) => (name === 'react' ? react : {})))
+      const seen = []
+      const registered = []
+      const slots = {
+        inject: (name, cb) => {
+          seen.push(name)
+          if (name === 'plugins.bundle.config' && !hasSlot) throw new Error('slot not found（老宿主没这个座）')
+          cb()
+        },
+        register: (opts, component) => registered.push({ opts, component }),
+      }
+      withQuietConsole(() => mod.apply({ get: (name) => (name === 'slots' ? slots : undefined), effect: () => {} }))
+      const tail = registered.find((r) => r.opts && r.opts.id === 'quote-turn-actions')
+      const card = registered.find((r) => r.opts && r.opts.name === 'plugins.bundle.config')
+      assert.ok(tail, '回合尾部注册不受影响（座名 + id + order 都在）')
+      assert.equal(tail.opts.name, 'conversation.chat.turnTail')
+      assert.equal(tail.opts.order, 10)
+      if (hasSlot) {
+        assert.ok(card, '有座时卡片应注册上')
+        assert.deepEqual(card.opts, { name: 'plugins.bundle.config', key: 'dsh-quote-annotate-pro' }, 'key 必须是本 bundle 的包名')
+        assert.equal(card.component, mod.__test.TailQuoteSettingsCard)
+      } else {
+        assert.equal(card, undefined, '没这个座就没有卡片条目')
+        assert.ok(seen.length >= 10, '座不存在也照常把后面的注册跑完：' + seen.length)
+      }
+    }
+  } finally { store.restore() }
+})
+// ============ 划词气泡里的快捷回复（三枚图标 + 是否直接发送） ============
+
+const QUICK_DEFAULTS = [
+  { icon: '✅', text: '批准', send: false },
+  { icon: '❓', text: '这是什么？', send: false },
+  { icon: '❌', text: '这里不对，请修正', send: false },
+]
+
+test('气泡快捷回复的存储：三枚默认（图标 + 文案 + 都不直接发送）；文案 trim 后截 200 字，图标按码点截 4、留空回落该位默认', () => {
+  const store = useTailStorage()
+  try {
+    const t = makeTailInstance(makeTailReact())
+    assert.equal(t.QUICK_REPLY_SLOTS, 3, '三枚（原生浮窗那 4 条已撤销）')
+    assert.deepEqual(t.quickRepliesSnapshot(), QUICK_DEFAULTS, '默认三枚：图标 + 现成的话，都不直接发送（先让用户自己看一眼再发）')
+    // 生效文案是一整句话（最多 200 字），不再是按钮上的短标签
+    const longText = '一'.repeat(220)
+    const longIcon = '👍🏽'.repeat(10)
+    const norm = t.normalizeQuickReplies(JSON.stringify([
+      { icon: ' 👍 ', text: '  批准一下下  ', send: true },
+      { icon: '   ', text: '   ', send: false },
+      { icon: longIcon, text: longText, send: true },
+    ]))
+    assert.deepEqual(norm.map((s) => s.text), ['批准一下下', '', '一'.repeat(200)], 'trim + 截 200 字；纯空白 = 这枚隐藏')
+    assert.deepEqual(norm.map((s) => s.icon), ['👍', '❓', '👍🏽👍🏽'], '图标 trim 后按码点截 4；留空回落该位默认图标')
+    assert.deepEqual(norm.map((s) => s.send), [true, false, true])
+    // 三个 setter：即时写盘 + 即时生效，没有 Save 按钮
+    t.setQuickReplyIcon(0, '👍🏽')
+    t.setQuickReplyText(1, '这个方案再想想')
+    t.setQuickReplySend(2, true)
+    assert.deepEqual(t.quickRepliesSnapshot(), [
+      { icon: '👍🏽', text: '批准', send: false },
+      { icon: '❓', text: '这个方案再想想', send: false },
+      { icon: '❌', text: '这里不对，请修正', send: true },
+    ])
+    // 存储键是用户设置的落点，改名就等于把老用户的设置弄丢：这里按字面量钉住
+    assert.equal(t.PILL_QUICK_REPLIES_KEY, 'dsh-quote-pro:pill:quick-replies', '存储键固定')
+    const disk = JSON.parse(store.disk('dsh-quote-pro:pill:quick-replies'))
+    assert.equal(disk.length, 3, '盘上固定 3 条对象')
+    assert.equal(disk[0].icon, '👍🏽')
+    assert.equal(disk[2].send, true)
+    // 存原文：打字途中的空格不能被吞掉（生效值在读取侧才 trim）
+    t.setQuickReplyText(0, '  先看看数据  ')
+    assert.equal(JSON.parse(store.disk('dsh-quote-pro:pill:quick-replies'))[0].text, '  先看看数据  ', '写盘存的是原文')
+    assert.equal(t.quickReplyRawSnapshot()[0].text, '  先看看数据  ', '卡片输入框读的是原文')
+    assert.equal(t.quickRepliesSnapshot()[0].text, '先看看数据', '读取侧 trim 后才生效')
+    // 文字清空 = 那枚隐藏；图标原文留着，再填回文案时图标还在
+    t.setQuickReplyText(1, '')
+    assert.equal(t.quickRepliesSnapshot()[1].text, '')
+    assert.equal(t.quickRepliesSnapshot()[1].icon, '❓')
+    // setter 传的 send 只认真 true：'true' / 1 / 对象都不算（否则用户没勾却被自动发送）
+    for (const bad of ['true', 1, {}, 'no']) {
+      t.setQuickReplySend(0, bad)
+      assert.equal(t.quickRepliesSnapshot()[0].send, false, 'send 只认 === true，收到：' + JSON.stringify(bad))
+    }
+    // 快照引用稳定：内容没变就不换新数组（宿主才不会白重渲染）
+    assert.equal(t.quickRepliesSnapshot() === t.quickRepliesSnapshot(), true)
+    t.setQuickReplySend(0, true)
+    assert.equal(t.quickRepliesSnapshot() === t.quickRepliesSnapshot(), true)
+  } finally { store.restore() }
+})
+
+test('快捷回复的坏数据：整套回落默认（缺位只按该位默认补）；旧的 4 条字符串也按坏数据处理；存储不可用也不崩', () => {
+  const store = useTailStorage()
+  try {
+    const t = makeTailInstance(makeTailReact())
+    // 整套回落默认：坏 JSON / 不是数组 / 条数超过 3 / 元素不是对象 / 字段类型不对（含手写 send:"true"）
+    const bad = [
+      '{坏 json', '"批准"', 'null', '', '{"a":1}',
+      JSON.stringify(['批准', '这是什么？', '', '']),
+      JSON.stringify(['批准', '这是什么？']),
+      JSON.stringify([{ icon: '✅', text: '甲', send: false }, { icon: '❌', text: '乙', send: false }, { icon: '⭐', text: '丙', send: false }, { icon: '🌟', text: '丁', send: false }]),
+      JSON.stringify([{ icon: '✅', text: '甲', send: 'true' }]),
+      JSON.stringify([[{ icon: '✅', text: '甲', send: false }]]),
+      JSON.stringify([{ icon: 1, text: '甲', send: false }]),
+      JSON.stringify([{ icon: '✅', text: 42, send: false }]),
+    ]
+    for (const raw of bad) assert.deepEqual(t.normalizeQuickReplies(raw), QUICK_DEFAULTS, '整套回落默认：' + raw)
+    // 缺位只按该位默认补，已填的那位保留
+    assert.deepEqual(t.normalizeQuickReplies(JSON.stringify([{ icon: '⭐', text: '就按这个来', send: true }])), [
+      { icon: '⭐', text: '就按这个来', send: true },
+      QUICK_DEFAULTS[1], QUICK_DEFAULTS[2],
+    ])
+    // 空数组 = 三个位置都缺 → 全默认
+    assert.deepEqual(t.normalizeQuickReplies('[]'), QUICK_DEFAULTS)
+    // 存储不可用：读默认、写也不抛（本次页面内仍然生效，换新实例回到默认）
+    const broken = useTailStorage(undefined, { broken: true })
+    try {
+      const t2 = makeTailInstance(makeTailReact())
+      assert.deepEqual(t2.quickRepliesSnapshot(), QUICK_DEFAULTS)
+      assert.equal(t2.setQuickReplySend(1, true)[1].send, true, '存不下也要当场生效')
+      assert.deepEqual(makeTailInstance(makeTailReact()).quickRepliesSnapshot(), QUICK_DEFAULTS, '换新实例回到默认')
+    } finally { broken.restore() }
+  } finally { store.restore() }
+})
+
+test('点气泡上的快捷回复图标：引用块 + 那句话填进输入框，@ chip 还在；不打开批注框、不自动发送，写成功才收气泡', () => {
+  const f = annotationInsertionFixture()
+  f.probeSession()
+  f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+  // 输入框里已有一个 @ 引用 chip：走 setDraftKeepingChips 才不会被拍平成普通文字
+  f.setDraft('Draft @review.md keep')
+  f.addOccurrence(6, 10)
+  const btns = f.quickButtons()
+  assert.equal(btns.length, 3, '气泡上三枚图标')
+  assert.equal(f.selVisible(), true, '点之前气泡在屏上')
+  btns[0].props.onClick()
+  assert.equal(f.editorOpen(), false, '不打开批注编辑框')
+  assert.equal(f.calls.includes('submit'), false, '没勾「直接发送」就不该自动发送')
+  assert.equal(f.calls.filter((c) => c === 'setDraft').length, 1, '只写一次草稿')
+  assert.deepEqual(f.calls, ['setDraft', 'focus'], '填好后聚焦输入框等用户自己发')
+  const draft = f.draft()
+  assert.ok(draft.includes('Draft @review.md keep'), '原有草稿保留：\n' + draft)
+  assert.ok(draft.includes('Selected reply'), '引用正文进来了：\n' + draft)
+  assert.ok(draft.includes('Comment: 批准'), '那句话作为评语行：\n' + draft)
+  assert.ok(/^【Annotation 1 · Turn 1 · DSH reply/m.test(draft), '位置行还在（首条还带回复格式指令）：\n' + draft)
+  const lastArg = f.setDraftArgs[f.setDraftArgs.length - 1]
+  assert.ok(lastArg && typeof lastArg === 'object', '有 chip 时应走对象形式 setDraft')
+  assert.equal(lastArg.references.length, 1, '@ 引用 chip 被带过来，没被拍平成普通文字')
+  assert.ok(f.toast().text.includes('批准') && f.toast().ok === true, '给出可读的成功提示：' + f.toast().text)
+  assert.equal(f.selVisible(), false, '真写进去了才收尾：气泡收起、选区清掉')
+  // 文字被清空的那一枚：按钮根本不存在（上一用例已验），这里验"选中空白"这条路
+  f.showSel({ text: '   \n ', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+  const before = f.draft()
+  const callsBefore = f.calls.length
+  f.quickButtons()[0].props.onClick()
+  assert.equal(f.draft(), before, '选中空白不该往输入框塞引用块')
+  assert.equal(f.calls.length, callsBefore, '也不该有任何输入框动作')
+  assert.equal(f.selVisible(), true, '没写成功就不收尾：选区留着，可以直接再点一次')
+  assert.equal(f.editorOpen(), false, '选中空白也不该开编辑框')
+})
+
+test('勾上「点一下直接发送」：填好就替用户发出去——宿主输入服务收到一次 submit(undefined, "click")，内容就是那块引用 + 那句话', () => {
+  const f = annotationInsertionFixture()
+  f.probeSession()
+  f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+  f.setDraft('Keep my draft')
+  f.setQuickReplySend(0, true)
+  const btns = f.quickButtons()
+  assert.ok(String(btns[0].props.className).includes('dshq-quick-send-now'), '按钮上看得出来这一枚会直接发')
+  btns[0].props.onClick()
+  assert.deepEqual(f.calls, ['setDraft', 'submit'], '先填草稿、再让宿主发送；不开编辑框、也不 focus')
+  assert.equal(f.submitArgs.length, 1, '只发一次，不重复提交')
+  const sent = f.submitArgs[0]
+  assert.ok(sent.draft.includes('Selected reply'), '发出去的草稿里有引用原文：\n' + sent.draft)
+  assert.ok(sent.draft.includes('Comment: 批准'), '发出去的草稿里有那句话：\n' + sent.draft)
+  assert.ok(/^【Annotation 1 · Turn 1 · DSH reply/m.test(sent.draft), '发出去的仍是带编号的批注块：\n' + sent.draft)
+  // mode 不传：落点交给用户自己的 Enter 偏好（queue / steer），我们不越权决定
+  assert.equal(sent.mode, undefined, 'mode 不该由插件传')
+  assert.equal(sent.source, 'click', 'source 说清是点的，不是回车的')
+  assert.ok(f.toast().text.includes('批准') && f.toast().ok === true, '发送成功的提示：' + f.toast().text)
+  assert.equal(f.selVisible(), false, '真发出去了才收尾')
+  assert.equal(f.editorOpen(), false, '仍然不打开批注编辑框')
+})
+
+test('发送这一步失败（宿主没有 submit / submit 抛错）：草稿填好了也不清选区，气泡留着可以原地再点', () => {
+  for (const opts of [{ noSubmit: true }, { submitThrows: true }]) {
+    const f = annotationInsertionFixture(opts)
+    f.probeSession()
+    f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+    f.setDraft('Keep my draft')
+    f.setQuickReplySend(0, true)
+    f.quickButtons()[0].props.onClick()
+    const draft = f.draft()
+    assert.ok(draft.includes('Comment: 批准'), '草稿已填好，用户自己按回车就行：\n' + draft)
+    assert.equal(f.calls.filter((c) => c === 'submit').length, opts.submitThrows ? 1 : 0, '不循环重发：' + JSON.stringify(opts))
+    assert.equal(f.selVisible(), true, '发送没成功 → 选区和气泡都留着，用户可以原地再点一次')
+    assert.ok(f.toast().text !== '', '一定要给可读提示：' + f.toast().text)
+    assert.equal(f.editorOpen(), false, '失败也不打开批注框')
+  }
+})
+
+test('拿不到会话绑定：不静默失败——给可读提示、草稿不动、选区留着', () => {
+  for (const sendNow of [false, true]) {
+    const f = annotationInsertionFixture({ bindingAvailable: false })
+    f.probeSession() // 会话 id 拿得到、但这条会话没有输入框绑定：走的才是"会话不可用"那条分支
+    f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+    if (sendNow) f.setQuickReplySend(0, true)
+    const before = f.draft()
+    f.quickButtons()[0].props.onClick()
+    assert.equal(f.draft(), before, '填不进去就别改草稿')
+    assert.deepEqual(f.calls, [], '没有任何输入框动作（也没发送）')
+    assert.ok(/会话不可用|session unavailable/i.test(f.toast().text), '提示里要说清为什么填不进去：' + f.toast().text)
+    assert.equal(f.selVisible(), true, '失败不收尾：选区留着，用户可以直接再点一次')
+  }
+})
+
+test('快捷回复的埋点走 report：本机诊断开关关掉后，连「直接发送」这条也不会往本机端口发', async () => {
+  const store = useTailStorage()
+  const savedFetch = globalThis.fetch
+  const sent = []
+  globalThis.fetch = (url, init) => { sent.push({ url, body: init && init.body }); return Promise.resolve({ ok: true }) }
+  const posts = () => sent.filter((s) => !/\/ping$/.test(s.url)).length
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    await new Promise((r) => setTimeout(r, 0))
+    const base = posts()
+    // 这份实例没有宿主服务：这条会走到失败埋点（quick:no-services），它同样受诊断开关门控
+    withQuietConsole(() => t.appendQuoteWithComment({ text: 'x', turn: 0, kind: 'assistant-step' }, '批准', 'self-check'))
+    const lines = sent.slice(base).map((s) => String(s.body || ''))
+    assert.ok(lines.some((s) => s.includes('quick:no-services')), '埋点应该发出去：' + JSON.stringify(lines))
+    assert.ok(lines.some((s) => s.includes('toast err |')), '失败时那条可读提示也进了埋点：' + JSON.stringify(lines))
+    const gated = posts()
+    withQuietConsole(() => t.setDiagSwitch(false))
+    withQuietConsole(() => t.appendQuoteWithComment({ text: 'x', turn: 0, kind: 'assistant-step' }, '批准', 'self-check', true))
+    assert.equal(posts(), gated, '诊断关掉后，快捷回复（含直接发送那条）的埋点一条也不发')
+  } finally { globalThis.fetch = savedFetch; store.restore() }
+})
+
+test('卡片里改图标 / 文字 / 直接发送：已经画出来的气泡被通知，当场跟着变（不用刷新）', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    // 先摆出一条气泡：选区 store 里放一次选区，气泡才会画
+    t.selectionStore.show({
+      text: 'abc', rect: { left: 100, top: 100, right: 300, bottom: 130, width: 200, height: 30 },
+      anchorKey: 'a1', turn: 0, kind: 'assistant-step',
+    })
+    const first = renderTail(react, t.SelectionToolbar, {})
+    assert.ok(first.node && first.node.props.className === 'dshq-toolbar', '有选区时应画出气泡')
+    assert.deepEqual(quickNodes(first.node).map((n) => n.children.join('')), ['✅', '❓', '❌'])
+    t.setQuickReplyText(1, '换个说法')
+    const notices = first.hooks.notified.filter((s) => Array.isArray(s))
+    assert.ok(notices.length > 0, '改了文案，已画出来的那条气泡没被通知')
+    assert.ok(notices.some((s) => s[1] && s[1].text === '换个说法'), '通知带回的快照里已是新文案：' + JSON.stringify(notices))
+    let quick = quickNodes(renderTail(react, t.SelectionToolbar, {}).node)
+    assert.equal(quick[1].props['aria-label'], '换个说法', '重画后文案跟着换')
+    // 图标也当场换
+    t.setQuickReplyIcon(0, '⭐')
+    assert.equal(quickNodes(renderTail(react, t.SelectionToolbar, {}).node)[0].children.join(''), '⭐')
+    // 文字清空 = 那枚当场消失；再填回来又当场出现（都不需要重注册）
+    t.setQuickReplyText(1, '')
+    assert.deepEqual(quickNodes(renderTail(react, t.SelectionToolbar, {}).node).map((n) => n.children.join('')), ['⭐', '❌'], '清空后那枚不留占位')
+    t.setQuickReplyText(1, '再看一眼')
+    assert.equal(quickNodes(renderTail(react, t.SelectionToolbar, {}).node)[1].props['aria-label'], '再看一眼')
+    // 勾上「直接发送」：已画出来的那颗当场带上直接发送的样式与说明
+    t.setQuickReplySend(2, true)
+    const last = quickNodes(renderTail(react, t.SelectionToolbar, {}).node)[2]
+    assert.ok(String(last.props.className).includes('dshq-quick-send-now'))
+    assert.ok(String(last.props.title).includes('直接发送'))
+    // 卡片与气泡用的是同一份存储：卡片那侧也被通知
+    const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' })
+    t.setQuickReplySend(0, true)
+    assert.ok(card.hooks.notified.some((s) => Array.isArray(s) && s[0] && s[0].send === true), '卡片那侧没被通知（同一份存储）')
+    for (const off of first.hooks.off.concat(card.hooks.off)) off()
+  } finally { store.restore() }
+})
+
+test('气泡上的快捷回复：视觉 32×32、热区扩到 40×40，颜色只用宿主变量', () => {
+  const f = styleFixture()
+  assert.match(f.css, /\.dshq-quick\{[^}]*width:\s*32px/, '图标按钮视觉 32px 宽')
+  assert.match(f.css, /\.dshq-quick\{[^}]*height:\s*32px/, '图标按钮视觉 32px 高')
+  assert.match(f.css, /\.dshq-quick\{[^}]*box-sizing:\s*border-box/, '用 border-box，边框不吃尺寸')
+  assert.match(f.css, /\.dshq-quick\{[^}]*position:\s*relative/, '为热区伪元素定位')
+  assert.match(f.css, /\.dshq-quick::after\{[^}]*inset:\s*-4px/, '热区往外扩 4px（32 + 8 = 40×40）')
+  assert.match(f.css, /\.dshq-quick::after\{[^}]*position:\s*absolute/, '热区用绝对定位，不挤压别的按钮')
+  assert.match(f.css, /\.dshq-quick-send-now\{/, '勾上直接发送的那颗有独立样式')
+  assert.match(f.css, /\.dshq-quick-icon-input\{/, '图标输入框用窄的专用宽度')
+  assert.ok(f.css.includes('.dshq-settings-input'), '输入框样式还在')
+  assert.equal(f.css.includes('.dshq-pill-annotate'), false, '原生浮窗那颗的样式已删')
+  const found = []
+  for (const m of f.css.matchAll(/var\(--dsw-[a-z0-9-]+/g)) found.push(m[0].slice(4))
+  const cssVars = [...new Set(found)].filter((v) => !v.startsWith('--dsw-alias-'))
+  assert.deepEqual(cssVars, [], '只用宿主 --dsw-alias-* 变量，越界的有：' + cssVars.join(','))
+  const hardcoded = [...f.css.matchAll(/(?:background|color|border-color):\s*#[0-9a-fA-F]{3,8}/g)]
+  assert.equal(hardcoded.length, 0, '新样式不该写死颜色')
 })
