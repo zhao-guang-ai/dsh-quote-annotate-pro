@@ -1493,7 +1493,18 @@ function selectionFixture({ previewOpen = true, previewEditable = false, compose
     selectionElement({}, own), selectionElement({}, selectionElement({}, quote)), selectionElement({}, comment))
   const documentRoot = selectionElement({ 'data-textpreview-url': 'dsh-resource://absolute/review.md' },
     selectionElement(previewEditable ? { contenteditable: 'true' } : {}, preview))
-  const app = selectionElement({}, row, composer, ...(previewOpen ? [documentRoot] : []))
+  // 宿主聊天流里的"过程行"（thinking / tool call 之类）：有 flow-kind 标记，但没有批注锚点键
+  const processText = textNode()
+  // 同一条过程行里内嵌一块可编辑预览（contenteditable）：选区也不算会话页，图标不能跑到可编辑区上
+  const inlineText = textNode()
+  const processRow = selectionElement({ 'data-chat-flow-kind': 'turn-process' }, processText,
+    selectionElement({ 'data-textpreview-url': 'dsh-resource://absolute/nested.md', contenteditable: 'true' }, inlineText))
+  // 只有批注锚点键、没有 flow-kind 的行（宿主两种标记不保证同时给）：也算会话页
+  const legacyText = textNode()
+  const legacyRow = selectionElement({ 'data-chat-anchor-key': 'legacy-1' }, legacyText)
+  // 聊天流与预览之外的杂项选区（侧栏空白、页面其它角落）：不算会话页
+  const strayText = textNode()
+  const app = selectionElement({}, row, processRow, legacyRow, strayText, composer, ...(previewOpen ? [documentRoot] : []))
   const body = selectionElement({}, app)
   const events = new Map()
   const effects = new Map()
@@ -1539,13 +1550,17 @@ function selectionFixture({ previewOpen = true, previewEditable = false, compose
   const dispose = effects.get('dsh-quote-annotate-pro: global listeners')()
   const toolbar = () => components.get('quote-pro-selection-toolbar')({})
   return {
-    message, own, quote, comment, preview, composer, app, toolbar, dispose,
+    message, own, quote, comment, preview, composer, app, processText, processRow, inlineText, legacyText, strayText,
+    toolbar, dispose,
     // 「并入宿主原生划词浮窗」那颗开关（默认关），以及原生条目 / 快捷回复条目
     // 气泡上那三枚快捷回复图标（默认 ✅ ❓ ❌）
     quickReplies: () => api.__test.quickRepliesSnapshot(),
     setQuickReplyIcon: (i, v) => api.__test.setQuickReplyIcon(i, v),
     setQuickReplyText: (i, v) => api.__test.setQuickReplyText(i, v),
     setQuickReplySend: (i, v) => api.__test.setQuickReplySend(i, v),
+    // 「只在会话页显示这三枚图标」那颗开关（默认开）
+    quickScope: () => api.__test.quickScopeSnapshot(),
+    setQuickScope: (on) => api.__test.setQuickScopeChatOnly(on),
     draft: () => null,
     select(start, end = start, commonAncestor = start.parentElement, backward = false) {
       const range = {
@@ -1669,7 +1684,8 @@ test('撤销「并入宿主原生划词浮窗」：不 inject 选区子槽、不
   assert.equal(legacy.injected.includes('conversation.chat.selection-actions'), false)
   // 源码级残留检查：这几样一旦复活，说明"并入原生浮窗"那套又回来了
   for (const gone of ['pill:annotate', 'pill:merge', 'pillMerge', 'selection-actions', 'nativePillMounted',
-    'ownToolbarYieldsToNativePill', 'QUICK_REPLY_ENTRIES', 'quickReplyPill', 'dshq-pill-annotate', 'this.chat', 'chat: !!anchorKey']) {
+    'ownToolbarYieldsToNativePill', 'QUICK_REPLY_ENTRIES', 'quickReplyPill', 'dshq-pill-annotate', 'SelectionPillAnnotate',
+    'setPillMerge', 'subscribePillMerge', 'quote-pro-annotate', 'quote-pro-quick-', 'this.chat =', 'chat: !!anchorKey']) {
     assert.equal(SOURCE.includes(gone), false, '撤销残留：源码里还能看到 ' + gone)
   }
 })
@@ -1696,12 +1712,16 @@ test('自有气泡里的快捷回复：只有图标没有文字，文字走 aria
     assert.ok(quick.every((n) => n.props.type === 'button'), '是按钮（在表单里也不能触发提交）')
     assert.ok(quick.every((n) => String(n.props.className).split(' ').includes('dshq-quick')), '类名一致，样式才吃得到')
     assert.ok(quick.every((n) => typeof n.props.onMouseDown === 'function'), '按下先 preventDefault，否则选区被抢、读不到原文')
-    // 「批注」和 ✕ 仍在原位，三枚图标排在 ✕ 之后
+    // 顺序：选中预览 → 「批注」 → 三枚快捷回复 → ✕（✕ 放最后，样式与热区不变）
     const kids = bubble.children
-    assert.ok(String(kids[1].props.className).includes('dshq-bubble-cta'), '第 2 颗仍是「批注」')
-    assert.equal(kids[2].children.join(''), '✕', '第 3 颗仍是 ✕')
-    assert.equal(quickNodes(kids.slice(0, 3)).length, 0, '「批注」与 ✕ 之前没有快捷回复')
-    assert.equal(quickNodes(kids.slice(3)).length, 3, '三枚图标都在 ✕ 之后')
+    assert.equal(kids[0].type, 'span', '第 1 项是选中文字预览')
+    assert.ok(String(kids[1].props.className).includes('dshq-bubble-cta'), '第 2 颗是「批注」')
+    assert.equal(quickNodes(kids.slice(0, 2)).length, 0, '「批注」之前不画快捷回复')
+    assert.equal(kids[2].children.join(''), '✅', '第 3 颗起是快捷回复图标')
+    assert.equal(quickNodes(kids.slice(2, kids.length - 1)).length, 3, '三枚图标排在「批注」之后')
+    assert.equal(kids[kids.length - 1].children.join(''), '✕', '✕ 排在最后')
+    assert.ok(String(kids[kids.length - 1].props.className).includes('dshq-close'), '✕ 还是原来那颗（样式热区没被顺手改）')
+    assert.equal(typeof kids[kids.length - 1].props.onClick, 'function', '✕ 仍可点')
     // 文字清空 → 这枚整个不出现（连按钮都不留，也不留占位）
     f.setQuickReplyText(1, '')
     quick = quickNodes(f.select(f.message))
@@ -2320,10 +2340,11 @@ test('插件详情页开关：关掉后那颗不渲染也不留占位，两颗�
     const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
     assert.ok(card && card.type === 'div' && card.props.className === 'dshq-settings', 'view:page 时应输出设置卡片')
     const switches = tailSwitchNodes(card)
-    assert.equal(switches.length, 6, '六颗开关（引用提问 / 引用回答 / 三颗快捷回复的直接发送 / 本机诊断）都带 role="switch"')
-    // 快捷回复默认都不直接发送（先让用户自己看一眼再发），引用两颗与诊断默认开
-    assert.deepEqual(switches.map((s) => s.props['aria-checked']), [true, true, false, false, false, true],
-      '默认：引用两颗开、三颗直接发送都关、诊断开')
+    assert.equal(switches.length, 7, '七颗开关（引用提问 / 引用回答 / 快捷回复只在会话页 / 三颗直接发送 / 本机诊断）都带 role="switch"')
+    // 快捷回复默认「只在会话页」开着、都不直接发送（先让用户自己看一眼再发），引用两颗与诊断默认开
+    assert.deepEqual(switches.map((s) => s.props['aria-checked']), [true, true, true, false, false, false, true],
+      '默认：引用两颗开、只在会话页开、三颗直接发送都关、诊断开')
+    assert.equal(switches[2].props['aria-label'], '只在会话页显示这三枚图标', '作用范围那颗在快捷回复那一节的最上面')
     assert.ok(tailText(card).includes('当前这台浏览器'), '说明行要写明只存当前浏览器')
     // 「并入原生划词浮窗」那颗开关已经撤销，卡片里不该再有它
     assert.equal(switches.some((s) => String(s.props['aria-label'] || '').includes('原生划词浮窗')), false, '不该再有「并入原生划词浮窗」开关')
@@ -2343,10 +2364,13 @@ test('插件详情页开关：关掉后那颗不渲染也不留占位，两颗�
     assert.ok(inputs.every((i) => typeof i.props.placeholder === 'string' && i.props.placeholder !== ''), '每格都有 placeholder，知道该填什么')
     // 这一行里有输入框：所以不做"整行可点"，只有开关本体翻转（否则点输入框会把开关顺带翻了）
     assert.ok(fields.every((row) => typeof row.props.onClick !== 'function'), '快捷回复那一行不能整行可点')
-    // 勾上第 2 颗「直接发送」：即时写盘（另一份存储键），再画出来的气泡当场带上下
-    switches[3].props.onClick()
+    // 勾上第 2 行「直接发送」：即时写盘（另一份存储键），再画出来的气泡当场带上下
+    // （按 aria-label 认，别按数组下标——卡片上加一颗开关就会把下标整体挪位）
+    const sendSwitch = (n) => switches.find((sw) => String(sw.props['aria-label'] || '').includes('快捷回复 ' + n + '：'))
+    sendSwitch(2).props.onClick()
     assert.equal(JSON.parse(store.disk(t.PILL_QUICK_REPLIES_KEY))[1].send, true, '勾一下即时写盘')
     assert.equal(t.quickRepliesSnapshot()[1].send, true, '内存里的快照同步跟上')
+    assert.equal(t.quickRepliesSnapshot()[0].send, false, '只有被点那一行变了')
     // 改图标 / 文字：写的是原文（空格照留），生效值在读取侧收敛
     inputs[1].props.onChange({ target: { value: '  这个方案再想想  ' } })
     assert.equal(JSON.parse(store.disk(t.PILL_QUICK_REPLIES_KEY))[0].text, '  这个方案再想想  ', '存原文，不吞空格')
@@ -2446,7 +2470,7 @@ test('本机诊断开关：默认开（发往 127.0.0.1:47821），卡片第三�
 
     // 卡片上「本机诊断」那颗（role=switch，键盘可操作）关掉 → 即时生效 + 即时写盘
     const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
-    assert.equal(tailSwitchNodes(card).length, 6, '引用两颗 + 快捷回复三颗直接发送 + 本机诊断')
+    assert.equal(tailSwitchNodes(card).length, 7, '引用两颗 + 只在会话页 + 快捷回复三颗直接发送 + 本机诊断')
     diagSwitchOf(card).props.onClick()
     assert.equal(t.diagSwitchSnapshot(), false)
     assert.equal(store.disk(t.DIAG_STORE_KEY), JSON.stringify({ enabled: false }), '点一下即时写盘')
@@ -2610,7 +2634,7 @@ test('快捷回复的坏数据：整套回落默认（缺位只按该位默认�
 test('点气泡上的快捷回复图标：引用块 + 那句话填进输入框，@ chip 还在；不打开批注框、不自动发送，写成功才收气泡', () => {
   const f = annotationInsertionFixture()
   f.probeSession()
-  f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+  f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step', chatSelection: true })
   // 输入框里已有一个 @ 引用 chip：走 setDraftKeepingChips 才不会被拍平成普通文字
   f.setDraft('Draft @review.md keep')
   f.addOccurrence(6, 10)
@@ -2633,7 +2657,7 @@ test('点气泡上的快捷回复图标：引用块 + 那句话填进输入框�
   assert.ok(f.toast().text.includes('批准') && f.toast().ok === true, '给出可读的成功提示：' + f.toast().text)
   assert.equal(f.selVisible(), false, '真写进去了才收尾：气泡收起、选区清掉')
   // 文字被清空的那一枚：按钮根本不存在（上一用例已验），这里验"选中空白"这条路
-  f.showSel({ text: '   \n ', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+  f.showSel({ text: '   \n ', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step', chatSelection: true })
   const before = f.draft()
   const callsBefore = f.calls.length
   f.quickButtons()[0].props.onClick()
@@ -2646,7 +2670,7 @@ test('点气泡上的快捷回复图标：引用块 + 那句话填进输入框�
 test('勾上「点一下直接发送」：填好就替用户发出去——宿主输入服务收到一次 submit(undefined, "click")，内容就是那块引用 + 那句话', () => {
   const f = annotationInsertionFixture()
   f.probeSession()
-  f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+  f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step', chatSelection: true })
   f.setDraft('Keep my draft')
   f.setQuickReplySend(0, true)
   const btns = f.quickButtons()
@@ -2670,7 +2694,7 @@ test('发送这一步失败（宿主没有 submit / submit 抛错）：草稿填
   for (const opts of [{ noSubmit: true }, { submitThrows: true }]) {
     const f = annotationInsertionFixture(opts)
     f.probeSession()
-    f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+    f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step', chatSelection: true })
     f.setDraft('Keep my draft')
     f.setQuickReplySend(0, true)
     f.quickButtons()[0].props.onClick()
@@ -2687,7 +2711,7 @@ test('拿不到会话绑定：不静默失败——给可读提示、草稿不�
   for (const sendNow of [false, true]) {
     const f = annotationInsertionFixture({ bindingAvailable: false })
     f.probeSession() // 会话 id 拿得到、但这条会话没有输入框绑定：走的才是"会话不可用"那条分支
-    f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step' })
+    f.showSel({ text: 'Selected reply', rect: f.rect, anchorKey: 'reply-1', turn: 0, kind: 'assistant-step', chatSelection: true })
     if (sendNow) f.setQuickReplySend(0, true)
     const before = f.draft()
     f.quickButtons()[0].props.onClick()
@@ -2729,7 +2753,7 @@ test('卡片里改图标 / 文字 / 直接发送：已经画出来的气泡被�
     // 先摆出一条气泡：选区 store 里放一次选区，气泡才会画
     t.selectionStore.show({
       text: 'abc', rect: { left: 100, top: 100, right: 300, bottom: 130, width: 200, height: 30 },
-      anchorKey: 'a1', turn: 0, kind: 'assistant-step',
+      anchorKey: 'a1', turn: 0, kind: 'assistant-step', chatSelection: true,
     })
     const first = renderTail(react, t.SelectionToolbar, {})
     assert.ok(first.node && first.node.props.className === 'dshq-toolbar', '有选区时应画出气泡')
@@ -2779,4 +2803,239 @@ test('气泡上的快捷回复：视觉 32×32、热区扩到 40×40，颜色只
   assert.deepEqual(cssVars, [], '只用宿主 --dsw-alias-* 变量，越界的有：' + cssVars.join(','))
   const hardcoded = [...f.css.matchAll(/(?:background|color|border-color):\s*#[0-9a-fA-F]{3,8}/g)]
   assert.equal(hardcoded.length, 0, '新样式不该写死颜色')
+})
+// ============ 快捷回复的作用范围（默认只在会话页）+ 判定依据 ============
+
+test('作用范围开关：默认只在会话页 —— 聊天里画三枚图标，文档预览里不画但「批注」与 ✕ 照旧；关掉三处都画', () => {
+  const f = selectionFixture()
+  try {
+    assert.equal(f.quickScope().chatOnly, true, '默认：只在会话页生效')
+    // 聊天消息里的选区（宿主消息行带 data-chat-anchor-key / data-chat-flow-kind）
+    const chatBubble = f.select(f.message)
+    assert.equal(chatBubble.props.className, 'dshq-toolbar', '聊天里气泡照旧')
+    assert.deepEqual(quickNodes(chatBubble).map((n) => n.children.join('')), ['✅', '❓', '❌'], '聊天里画三枚图标')
+    // 文档预览里的选区（没有聊天流标记，只有 data-textpreview-url）
+    const docBubble = f.select(f.preview)
+    assert.equal(docBubble.props.className, 'dshq-toolbar', '文档预览里气泡照旧出现（不能让位、不能少预览文字）')
+    assert.equal(quickNodes(docBubble).length, 0, '文档预览里不画那三枚图标')
+    assert.ok(String(docBubble.children[1].props.className).includes('dshq-bubble-cta'), '「批注」还在')
+    assert.equal(docBubble.children[docBubble.children.length - 1].children.join(''), '✕', '✕ 还在最后')
+    assert.ok(docBubble.children[0].type === 'span', '选中文字预览也还在')
+    // 关掉开关：三处都画（即时生效，不用重新选区）
+    f.setQuickScope(false)
+    assert.equal(quickNodes(f.select(f.preview)).length, 3, '关掉后文档预览也画三枚')
+    assert.equal(quickNodes(f.select(f.message)).length, 3, '聊天里照旧画')
+    // 再开回去：文档预览立刻不画，聊天里照旧画
+    f.setQuickScope(true)
+    assert.equal(quickNodes(f.select(f.preview)).length, 0, '开回去文档预览当场不画')
+    assert.equal(quickNodes(f.select(f.message)).length, 3, '开回去聊天里照旧')
+  } finally { f.dispose() }
+})
+
+test('作用范围判定：可编辑预览里划词（contenteditable）不算会话页 —— 有气泡有批注有 ✕，就是没有那三枚图标', () => {
+  const f = selectionFixture({ previewEditable: true })
+  try {
+    const bubble = f.select(f.preview)
+    assert.equal(bubble.props.className, 'dshq-toolbar', '可编辑预览本来就允许批注')
+    assert.ok(bubble.children.some((el) => el && el.props && String(el.props.className).includes('dshq-close')), '✕ 照旧')
+    assert.equal(quickNodes(bubble).length, 0, '但它在 contenteditable 里：不算会话页，不画图标')
+    f.setQuickScope(false)
+    assert.equal(quickNodes(f.select(f.preview)).length, 3, '关掉「只在会话页」才画')
+  } finally { f.dispose() }
+})
+
+test('会话页判定是个具名函数：正向标记才算，输入框 / 可编辑区 / 预览 / 拿不到 DOM 都为假', () => {
+  const f = pillRegistrationFixture({ localeActive: 'zh-CN' })
+  const t = f.api.__test
+  // 判据是"正向"的：只认宿主聊天流的行标记，不写成"不是预览就算会话"
+  assert.ok(t.CHAT_FLOW_ROW_SEL.includes('data-chat-flow-kind'), '正向判据要含 data-chat-flow-kind（宿主聊天流行标记）')
+  assert.ok(t.CHAT_FLOW_ROW_SEL.includes('data-chat-anchor-key'), '也含 data-chat-anchor-key（插件现有锚点定位一直在用）')
+  for (const previewMarker of ['data-textpreview', 'data-pdf', 'data-code', 'data-excel', 'sidebar.right']) {
+    assert.equal(t.CHAT_FLOW_ROW_SEL.includes(previewMarker), false, '正向判据里不该混进预览侧标记：' + previewMarker)
+  }
+  // 输入框 / 可编辑区永远先挡掉
+  for (const chrome of ['textarea', 'input', 'contenteditable', 'data-composer-input']) {
+    assert.ok(t.CHAT_UI_CHROME_SEL.includes(chrome), '输入框类标记要有：' + chrome)
+  }
+  // 假元素：closest(整串选择器) 命中与否由 hits 决定（真实 DOM 里由宿主渲染的属性决定）
+  const el = (hits) => ({ closest: (selector) => (hits.includes(selector) ? { selector } : null) })
+  assert.equal(t.selectionInChatFlow(el([t.CHAT_FLOW_ROW_SEL])), true, '落在聊天流行里 = 会话页')
+  assert.equal(t.selectionInChatFlow(el([t.CHAT_FLOW_ROW_SEL, t.CHAT_UI_CHROME_SEL])), false, '同时在输入框/可编辑区里 = 不算会话页（先挡输入框）')
+  assert.equal(t.selectionInChatFlow(el([t.CHAT_UI_CHROME_SEL])), false, '输入框里的选词不算会话页')
+  assert.equal(t.selectionInChatFlow(el([])), false, '哪都没落（文档预览、设置页、侧栏空白）= 不算会话页')
+  assert.equal(t.selectionInChatFlow(null), false, '拿不到锚点元素：按默认保守处理（不画图标）')
+  assert.equal(t.selectionInChatFlow({}), false, '没有 closest：也不许抛，按 false')
+  assert.equal(t.selectionInChatFlow({ closest() { throw new Error('detached node') } }), false, 'DOM 被拆了也不许抛')
+})
+
+test('作用范围的存储：默认 {chatOnly:true}；坏数据整套回落；即时写盘；存储不可用也不崩（本次页面内仍生效）', () => {
+  const store = useTailStorage()
+  try {
+    const t = makeTailInstance(makeTailReact())
+    assert.equal(t.QUICK_SCOPE_KEY, 'dsh-quote-pro:pill:quick-scope', '存储键固定')
+    assert.deepEqual(t.quickScopeSnapshot(), { chatOnly: true }, '没设置过 = 只在会话页')
+    // 关掉 → 即时写盘 + 快照跟上
+    t.setQuickScopeChatOnly(false)
+    assert.deepEqual(t.quickScopeSnapshot(), { chatOnly: false })
+    assert.deepEqual(JSON.parse(store.disk('dsh-quote-pro:pill:quick-scope')), { chatOnly: false }, '点一下即时写盘（键名字面量）')
+    t.setQuickScopeChatOnly(true)
+    assert.deepEqual(JSON.parse(store.disk(t.QUICK_SCOPE_KEY)), { chatOnly: true })
+    // setter 也只认真 boolean：传 'false' / 0 / 对象都按 false（关）存，不会存成字符串
+    t.setQuickScopeChatOnly('false')
+    assert.deepEqual(t.quickScopeSnapshot(), { chatOnly: false })
+    // 读盘防御：一律回落默认（只在会话页）
+    for (const raw of ['{坏 json', 'true', '"chatOnly"', 'null', '', '[]', '{"chatOnly":"false"}', '{"chatOnly":0}', '{"别的":true}']) {
+      assert.deepEqual(t.normalizeQuickScope(raw), { chatOnly: true }, '坏值回落默认：' + raw)
+    }
+    // 只缺一半也算：chatOnly 不是 boolean → 回落 true
+    assert.deepEqual(t.normalizeQuickScope('{"chatOnly":null}'), { chatOnly: true })
+    // 快照引用稳定：内容没变不换新对象
+    t.setQuickScopeChatOnly(false)
+    assert.equal(t.quickScopeSnapshot() === t.quickScopeSnapshot(), true)
+    // 存储不可用：读默认、写不抛，本次页面内仍然生效；换新实例回到默认
+    const broken = useTailStorage(undefined, { broken: true })
+    try {
+      const t2 = makeTailInstance(makeTailReact())
+      assert.deepEqual(t2.quickScopeSnapshot(), { chatOnly: true })
+      assert.deepEqual(t2.setQuickScopeChatOnly(false), { chatOnly: false }, '存不下也要当场生效')
+      assert.deepEqual(makeTailInstance(makeTailReact()).quickScopeSnapshot(), { chatOnly: true }, '换新实例回到默认')
+    } finally { broken.restore() }
+  } finally { store.restore() }
+})
+
+test('改「只在会话页」那颗开关：已经画出来的气泡当场重画（不用刷新、不用重新划词）', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    // 摆一条来自文档预览的选区（chatSelection 为假）：默认不该有图标
+    t.selectionStore.show({
+      text: 'abc', rect: { left: 100, top: 100, right: 300, bottom: 130, width: 200, height: 30 },
+      filePath: '/notes/review.md', line: 12, mode: 'text',
+    })
+    const first = renderTail(react, t.SelectionToolbar, {})
+    assert.ok(first.node && first.node.props.className === 'dshq-toolbar', '文档预览里气泡照旧出现')
+    assert.equal(quickNodes(first.node).length, 0, '默认（只在会话页）：文档预览里不画图标')
+    // 卡片上那颗开关翻一次：已画出来的气泡要被通知到
+    const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' })
+    const scopeSwitch = tailSwitchNodes(card.node).find((sw) => String(sw.props['aria-label'] || '').includes('只在会话页'))
+    assert.ok(scopeSwitch, '卡片里快捷回复那一节最上面那颗开关')
+    assert.equal(scopeSwitch.props['aria-checked'], true, '默认开')
+    scopeSwitch.props.onClick()
+    assert.deepEqual(JSON.parse(store.disk(t.QUICK_SCOPE_KEY)), { chatOnly: false }, '点一下即时写盘')
+    const notices = first.hooks.notified.filter((v) => v && typeof v === 'object' && !Array.isArray(v))
+    assert.ok(notices.some((v) => v.chatOnly === false), '已画出来的那条气泡没被通知：' + JSON.stringify(notices))
+    assert.equal(quickNodes(renderTail(react, t.SelectionToolbar, {}).node).length, 3, '重画后当场出现三枚图标')
+    // 再关回去：也当场消失（Excel 预览那条选区同理，不是会话页）
+    const card2 = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' })
+    tailSwitchNodes(card2.node).find((sw) => String(sw.props['aria-label'] || '').includes('只在会话页')).props.onClick()
+    assert.equal(quickNodes(renderTail(react, t.SelectionToolbar, {}).node).length, 0, '开回去当场不画')
+    // 会话页里的选区：两个方向都照旧画
+    t.selectionStore.show({
+      text: 'abc', rect: { left: 100, top: 100, right: 300, bottom: 130, width: 200, height: 30 },
+      anchorKey: 'a1', turn: 0, kind: 'assistant-step', chatSelection: true,
+    })
+    assert.equal(quickNodes(renderTail(react, t.SelectionToolbar, {}).node).length, 3, '聊天里的选区不受这颗开关影响')
+    for (const off of first.hooks.off.concat(card.hooks.off, card2.hooks.off)) off()
+  } finally { store.restore() }
+})
+
+test('Excel 预览选区（mode=excel）不算会话页：默认不画那三枚图标', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    t.selectionStore.show({
+      text: 'Sheet1!A1:C3', rect: { left: 100, top: 100, right: 300, bottom: 130, width: 200, height: 30 },
+      filePath: '/notes/预算.xlsx', excel: { sheet: 'Sheet1', ref: 'A1:C3', kind: 'range' }, mode: 'excel',
+    })
+    const r = renderTail(react, t.SelectionToolbar, {})
+    assert.ok(r.node && r.node.props.className === 'dshq-toolbar', 'Excel 选区照旧出气泡（能批注）')
+    assert.equal(quickNodes(r.node).length, 0, 'Excel 预览不是会话页：不画图标')
+    t.setQuickScopeChatOnly(false)
+    assert.equal(quickNodes(renderTail(react, t.SelectionToolbar, {}).node).length, 3, '关掉开关后也给它三枚')
+    for (const off of r.hooks.off) off()
+  } finally { store.restore() }
+})
+test('会话页判定认的是宿主聊天流的行标记：过程行只有 data-chat-flow-kind（没有批注锚点键）也算会话页', () => {
+  const f = selectionFixture()
+  try {
+    const bubble = f.select(f.processText)
+    assert.equal(bubble.props.className, 'dshq-toolbar', '过程行里照旧出气泡')
+    assert.equal(quickNodes(bubble).length, 3, '只有 flow-kind 标记也算会话页：三枚图标都在（判定不是只认批注锚点键）')
+    // 同一份 DOM 里文档预览照旧不算会话页（两个方向各自稳）
+    assert.equal(quickNodes(f.select(f.preview)).length, 0, '文档预览仍然不画图标')
+  } finally { f.dispose() }
+})
+
+test('作用范围那颗开关：整行可点（点标题也能翻），点开关本体不会翻两次', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    const scopeRow = (card) => tailWalk(card).find((el) => el.type === 'div' && el.props.className === 'dshq-settings-row'
+      && tailText(el).includes('只在会话页'))
+    const card = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    const row = scopeRow(card)
+    assert.ok(row && typeof row.props.onClick === 'function', '整行可点：点标题文字也能翻')
+    row.props.onClick()
+    assert.deepEqual(t.quickScopeSnapshot(), { chatOnly: false }, '点整行翻了')
+    // 真浏览器里点完会重渲染，新那行的 onClick 拿到的是新值；桩里也必须重新渲染一次再点
+    const cardB = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    scopeRow(cardB).props.onClick()
+    assert.deepEqual(t.quickScopeSnapshot(), { chatOnly: true }, '重渲染后再点一次翻回来')
+    // 开关本体要挡住冒泡：不然一次点击会被行接走再翻一次（点了等于没点）
+    const card2 = renderTail(react, t.TailQuoteSettingsCard, { view: 'page' }).node
+    const sw = tailSwitchNodes(scopeRow(card2)).find((el) => String(el.props['aria-label'] || '').includes('只在会话页'))
+    assert.ok(sw, '开关本体带 role="switch"')
+    let stopped = 0
+    sw.props.onClick({ stopPropagation: () => { stopped += 1 } })
+    assert.equal(stopped, 1, '开关本体必须 stopPropagation 一次')
+    assert.deepEqual(t.quickScopeSnapshot(), { chatOnly: false }, '净效果只翻了一次')
+    assert.deepEqual(JSON.parse(store.disk(t.QUICK_SCOPE_KEY)), { chatOnly: false }, '即时写盘')
+  } finally { store.restore() }
+})
+
+test('会话页判定的两个方向都稳：只有锚点键的行也算；杂项与长在聊天流里的可编辑块都不算', () => {
+  const f = selectionFixture()
+  try {
+    // 正向标记两个都认：宿主不保证 data-chat-flow-kind 与 data-chat-anchor-key 同时给
+    const legacy = f.select(f.legacyText)
+    assert.equal(legacy.props.className, 'dshq-toolbar', '只有锚点键的行照旧出气泡')
+    assert.equal(quickNodes(legacy).length, 3, '只有 data-chat-anchor-key 也算会话页')
+    // 聊天流与预览之外的杂项选区：反向判据（"不是预览就算会话"）会把它误判成会话页，正向判据不会
+    const stray = f.select(f.strayText)
+    assert.equal(stray.props.className, 'dshq-toolbar', '杂项选区照旧出气泡（批注与 ✕ 不受判定影响）')
+    assert.equal(quickNodes(stray).length, 0, '聊天流之外的杂项不算会话页：图标不会到处画')
+    // 长在聊天流里的可编辑预览块：可编辑区先挡住，不算会话页
+    const inline = f.select(f.inlineText)
+    assert.equal(inline.props.className, 'dshq-toolbar', '可编辑预览块里照旧出气泡')
+    assert.equal(quickNodes(inline).length, 0, '长在聊天行里的可编辑区也不算会话页')
+    // 关掉那颗开关后，判定不参与，三处都画
+    f.setQuickScope(false)
+    assert.equal(quickNodes(f.select(f.strayText)).length, 3, '关掉开关：杂项也画')
+    assert.equal(quickNodes(f.select(f.inlineText)).length, 3, '关掉开关：可编辑块也画')
+  } finally { f.dispose() }
+})
+
+test('选区快照也带会话页判定：气泡之外的消费方（诊断、插入引用）读到的是同一个值；收气泡后复位', () => {
+  const store = useTailStorage()
+  try {
+    const react = makeTailReact()
+    const t = makeTailInstance(react)
+    const rect = { left: 10, top: 10, right: 60, bottom: 30, width: 50, height: 20 }
+    t.selectionStore.show({ text: 'x', rect, anchorKey: 'k1', mode: 'text', chatSelection: true })
+    assert.equal(t.selectionStore.snapshot().chatSelection, true, '聊天里的选区：快照里也是 true')
+    // Excel / 预览那一路不传判定 → 快照必须是 false（保守）
+    // 收气泡要把它复位：屏上那条已经没了，判定不能留到下一次选区
+    t.selectionStore.hide()
+    assert.equal(t.selectionStore.snapshot().chatSelection, false, '收气泡后复位，不留到下一次')
+    t.selectionStore.show({ text: 'w', rect, anchorKey: 'k3', mode: 'text' })
+    assert.equal(t.selectionStore.snapshot().chatSelection, false, '复位后下一次也不带上一次的残留')
+    // 没传判定（Excel / 预览那一路）= false；脏值（字符串）也不算会话页
+    t.selectionStore.show({ text: 'y', rect, filePath: '/a.md', mode: 'text' })
+    assert.equal(t.selectionStore.snapshot().chatSelection, false, '没传判定 = false')
+    t.selectionStore.show({ text: 'z', rect, anchorKey: 'k2', mode: 'text', chatSelection: 'yes' })
+    assert.equal(t.selectionStore.snapshot().chatSelection, false, '脏值（字符串）不算会话页')
+  } finally { store.restore() }
 })
