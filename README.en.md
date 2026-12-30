@@ -78,12 +78,13 @@ under the plugin description. It has three sections and lets you change these:
 | --- | --- | --- |
 | Show 「引用提问」 (quote my question) | on | Turn it off and that button no longer appears at the end of a turn |
 | Show 「引用回答」 (quote the reply) | on | Same for the other button; with both off the whole row is not rendered at all, so no empty line is left behind |
+| Quick replies: icons only in the chat page | on | With it on, only text selected **inside chat messages** gets those icons — in document / image / Excel previews the bubble is unchanged (selection preview + 「批注」 (Annotate) + ✕), just without the icons. Turn it off and every place where you can select text gets them. The decision looks at whether the selection sits inside the host's chat-flow row markers (`[data-chat-flow-kind]` / `[data-chat-anchor-key]`); selections in the composer or any editable area never count. When the host markers cannot be recognised the default is kept (icons stay hidden) and they are never drawn inside the composer |
 | Quick replies 1–3: icon + the sentence | `✅` 批准 / `❓` 这是什么？ / `❌` 这里不对，请修正 | Selecting text adds these buttons to the plugin's own bubble, and the buttons show **the icon only** — what they actually say is revealed on hover and to screen readers. Each row has two inputs: the icon takes up to 4 characters (**leave it empty and that slot's default icon is used**), the sentence takes up to 200 characters (**clear it and that icon disappears right away**) |
 | Quick replies 1–3: 「tap to send right away」 | **all off** | Off = a tap only puts a quote block of the selected text **plus** that sentence into the composer, and waits for you to review it and press Enter (your existing draft, native quote chips and `@` chips are preserved). On = the filled-in message is **sent to the model for you**. If sending cannot happen (the host exposes no submit API, or the submit call fails) your selection is kept and the text stays in the composer, so you can tap again |
 | Local diagnostics (`127.0.0.1:47821`) | on | Gates only the development log sent to that fixed localhost port; when it is off even the probe request is skipped (see the diagnostics note below) |
 
-- The selection bubble is always the plugin's own one (selected-text preview + 「批注」 (Annotate) + ✕); the three quick-reply
-  icons sit after the ✕. On a phone each icon is 32×32 with a 40×40 tap target, so neighbours never steal the tap.
+- The selection bubble is always the plugin's own one, ordered **selection preview → 「批注」 (Annotate) → the three quick-reply
+  icons → ✕ last**. On a phone each icon is 32×32 with a 40×40 tap target, so neighbours never steal the tap.
 - Everything applies **immediately** — no page reload, no DSH restart: buttons and bubbles already on screen appear,
   disappear or change as you flip a switch, re-edit an icon or sentence, or tick 「tap to send right away」.
 - ⚠️ **These settings are stored in this browser only** (`localStorage`, keys `dsh-quote-pro:*`). Another device,
