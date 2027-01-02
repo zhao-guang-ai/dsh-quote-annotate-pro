@@ -163,7 +163,7 @@ test('renderAnnotationBlock：位置行 + 原文 + 批注；首条带回复格�
   const e = { turn: 1, kind: 'assistant-step', quote: '原文A', comment: '不太对' }
   assert.equal(renderAnnotationBlock(e, 2), '【批注 2 · 第2轮 · DSH 回复】\n原文A\n\n批注：不太对')
   const withIns = renderAnnotationBlock(e, 1, { instruction: true })
-  assert.match(withIns, /^【批注 1 · 第2轮 · DSH 回复（请按「Annotation 1：」/)
+  assert.match(withIns, /^【批注 1 · 第2轮 · DSH 回复（本条消息里的批注请按「Annotation 1：」/)
   // 空评语仍保留边界，插入后可继续写评语；没有位置信息时只剩编号
   assert.equal(renderAnnotationBlock({ quote: 'Q' }, 3), '【批注 3】\nQ\n\n批注：')
 })
@@ -207,7 +207,7 @@ test('draftHasAnnotation：草稿里还有这条原文才保留（删掉的不�
 
 test('looksLikeQuoteFragment：删了一半的位置行也要认出来（否则残片露在输入框里）', () => {
   assert.equal(looksLikeQuoteFragment('【批注 1 · 第3轮 · DSH 回复'), true)
-  assert.equal(looksLikeQuoteFragment('（请按「Annotation 1：」「Annotation 2：」…逐条回应）'), true)
+  assert.equal(looksLikeQuoteFragment('（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）'), true)
   assert.equal(looksLikeQuoteFragment('批注 1 · 第3轮'), true)
   assert.equal(looksLikeQuoteFragment('· 第14轮 · DSH 回复'), true)
   assert.equal(looksLikeQuoteFragment('引用 · 第2轮'), true)
@@ -245,7 +245,7 @@ test('looksLikeQuoteFragment：用户自己的 markdown 链接 / 【】标题 / 
   assert.equal(looksLikeQuoteFragment('【批注 2 · 第3轮 · 你的消息（请按「Annotation 2：」…）】'), true)
   assert.equal(looksLikeQuoteFragment('引用 · 第14轮'), true)
   assert.equal(looksLikeQuoteFragment('批注 1 · 第3轮'), true)
-  assert.equal(looksLikeQuoteFragment('（请按「Annotation 1：」「Annotation 2：」…逐条回应）'), true)
+  assert.equal(looksLikeQuoteFragment('（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）'), true)
   assert.equal(looksLikeQuoteFragment('【批注 2'), true)
 })
 
@@ -294,7 +294,7 @@ test('stripQuoteBlocks：块、孤儿评语、删除残片都不留，用户文�
 })
 
 test('removeBlockFromDraft：只删目标块，别的块和用户文字都保留', () => {
-  const draft = '先说一句\n\n【批注 1 · 第1轮 · 你的消息（请按「Annotation 1：」「Annotation 2：」…逐条回应）】\n第一段原文\n\n批注：第一条评语\n\n【批注 2 · 第3轮 · DSH 回复】\n第二段原文\n\n批注：第二条评语'
+  const draft = '先说一句\n\n【批注 1 · 第1轮 · 你的消息（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）】\n第一段原文\n\n批注：第一条评语\n\n【批注 2 · 第3轮 · DSH 回复】\n第二段原文\n\n批注：第二条评语'
   const out = removeBlockFromDraft(draft, '第二段原文', '第二条评语')
   assert.ok(out.startsWith('先说一句'), out)
   assert.ok(out.includes('第一段原文'), out)
@@ -352,7 +352,7 @@ test('renumberAnnotationsInDraft：按顺序重编号，指令只留在第一条
   const draft = '【批注 3 · 第1轮 · 你的消息】\nA\n\n【批注 7 · 第3轮 · DSH 回复】\nB'
   const out = renumberAnnotationsInDraft(draft)
   const lines = out.split('\n')
-  assert.match(lines[0], /^【批注 1 · 第1轮 · 你的消息（请按「Annotation/)
+  assert.match(lines[0], /^【批注 1 · 第1轮 · 你的消息（本条消息里的批注请按「Annotation/)
   assert.equal(lines[3], '【批注 2 · 第3轮 · DSH 回复】')
   assert.equal((out.match(/请按「Annotation/g) || []).length, 1)
 })
@@ -512,7 +512,7 @@ test('buildDocNotesBatch：一次性发送的文本格式（编号 / 路径 / �
     { quote: '第一段原文', comment: '这条不对', page: 2 },
     { quote: '第二段原文', comment: '', line: 12 },
   ], { path })
-  const expected = '【批注 1 · 文件 · ' + path + ':p2（请按「Annotation 1：」「Annotation 2：」…格式逐条回应我的批注）】'
+  const expected = '【批注 1 · 文件 · ' + path + ':p2（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）】'
     + '\n第一段原文\n\n批注：这条不对'
     + '\n\n【批注 2 · 文件 · ' + path + ':L12】\n第二段原文\n\n批注：'
   assert.equal(text, expected)
@@ -559,7 +559,7 @@ test('buildQuoteHeader：文档来源带文件路径 / 行号 / 页码', () => {
 test('renderAnnotationBlock：文件来源块 + 首条回复指令', () => {
   const e = { filePath: 'D:\ws\a.pdf', page: 2, quote: '原文', comment: '意见' }
   assert.equal(renderAnnotationBlock(e, 2), '【批注 2 · 文件 · D:\ws\a.pdf:p2】\n原文\n\n批注：意见')
-  assert.match(renderAnnotationBlock(e, 1, { instruction: true }), /^【批注 1 · 文件 · D:\ws\a\.pdf:p2（请按「Annotation 1：」/)
+  assert.match(renderAnnotationBlock(e, 1, { instruction: true }), /^【批注 1 · 文件 · D:\ws\a\.pdf:p2（本条消息里的批注请按「Annotation 1：」/)
 })
 
 test('sortAnnotations：文件批注（没有轮次）排在聊天批注之后', () => {
@@ -602,7 +602,7 @@ test('fileResourceAddress：相对路径走 session，绝对路径走 absolute�
 })
 
 test('parseDocSourceHeader：位置行内嵌「（请按…）」指令时也能正确取路径', () => {
-  const header = '【批注 1 · 文件 · annotate-test/批注实验文档.docx:p1（请按「Annotation 1：」「Annotation 2：」…逐条回应）】'
+  const header = '【批注 1 · 文件 · annotate-test/批注实验文档.docx:p1（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）】'
   assert.deepEqual(parseDocSourceHeader(header), { path: 'annotate-test/批注实验文档.docx', line: null, page: 1 })
   assert.equal(docFileNameOfHeader(header), '批注实验文档.docx')
 })
@@ -650,7 +650,7 @@ test('docNotesStore / buildDocNotesBatch：Excel 批注持久化并参与全部�
   assert.equal(notes[0].excel.sheet, 'Sheet1')
   assert.equal(notes[1].excel.kind, 'row')
   const text = buildDocNotesBatch(notes, { path })
-  assert.equal(text.includes('【批注 1 · 文件 · D:\\ws\\预算.xlsx:Sheet1!A1:C3（请按「Annotation 1：」'), true)
+  assert.equal(text.includes('【批注 1 · 文件 · D:\\ws\\预算.xlsx:Sheet1!A1:C3（本条消息里的批注请按「Annotation 1：」'), true)
   assert.equal(text.includes('【批注 2 · 文件 · D:\\ws\\预算.xlsx:Sheet1!3:5】'), true)
   assert.equal(text.includes('批注：把这里改成 0'), true)
   assert.equal(noteWhereLabel(notes[0]), '')
@@ -666,7 +666,7 @@ test('normalizeExcelSelection：整行/整列也接受 Name Box 的 3:5 / B:D �
 })
 
 test('parseDocSourceHeader / docFileNameOfHeader：Excel 选区后缀不混进路径', () => {
-  const h1 = '【批注 1 · 文件 · D:\\ws\\预算.xlsx:Sheet1!A1:C3（请按「Annotation 1：」「Annotation 2：」…格式逐条回应我的批注）】'
+  const h1 = '【批注 1 · 文件 · D:\\ws\\预算.xlsx:Sheet1!A1:C3（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）】'
   assert.deepEqual(parseDocSourceHeader(h1), { path: 'D:\\ws\\预算.xlsx', line: null, page: null })
   assert.equal(docFileNameOfHeader(h1), '预算.xlsx')
   assert.deepEqual(parseDocSourceHeader('【批注 2 · 文件 · 预算.xlsx:Sheet1!3:5】'), { path: '预算.xlsx', line: null, page: null })
@@ -721,7 +721,7 @@ test('位置行边界：路径含「】」、sheet 名读不到、非 Excel 文�
 
 // ---------- English localization: fake optional locale service, no preference changes ----------
 
-const EN_REPLY_INSTRUCTION = ' (Reply to each annotation using "Annotation 1:", "Annotation 2:", etc.)'
+const EN_REPLY_INSTRUCTION = ' (Reply to each annotation in this message using "Annotation 1:", "Annotation 2:", etc.; do not use the Annotation format in messages without annotations)'
 
 function bindTestLocale(locale) {
   const log = console.log
@@ -823,7 +823,7 @@ test('English chat: generated header, comment and reply instruction round-trip w
 
 test('Bilingual parsing: Chinese and English sent blocks work independently of the active locale', () => {
   const fixtures = [
-    ['【批注 4 · 第2轮 · 你的消息（请按「Annotation 1：」「Annotation 2：」…逐条回应）】\n中文 quote\n\n批注：Keep 原文', 4, '中文 quote', 'Keep 原文'],
+    ['【批注 4 · 第2轮 · 你的消息（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）】\n中文 quote\n\n批注：Keep 原文', 4, '中文 quote', 'Keep 原文'],
     ['【Annotation 7 · Turn 3 · DSH reply' + EN_REPLY_INSTRUCTION + '】\nEnglish 原文\n\nComment: 用户 comment', 7, 'English 原文', '用户 comment'],
     ['【引用 · 第1轮 · 你的消息】\nLegacy 中文 quote\n\n批注:旧评语', null, 'Legacy 中文 quote', '旧评语'],
     ['【Quote · Turn 1 · Your message】\nLegacy English quote\n\nComment:legacy comment', null, 'Legacy English quote', 'legacy comment'],
@@ -844,7 +844,7 @@ test('Bilingual parsing: Chinese and English sent blocks work independently of t
 })
 
 test('Mixed-language drafts: renumbering preserves header languages and is idempotent after a locale switch', () => {
-  const chinese = '【批注 8 · 第2轮 · 你的消息（请按「Annotation 1：」「Annotation 2：」…逐条回应）】\n中文原文\n\n批注：中文评语'
+  const chinese = '【批注 8 · 第2轮 · 你的消息（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）】\n中文原文\n\n批注：中文评语'
   const english = '【Annotation 12 · Turn 4 · DSH reply' + EN_REPLY_INSTRUCTION + '】\nEnglish quote\n\nComment: English comment'
   for (const active of ['zh-CN', 'en-US']) {
     withTestLocale(active, () => {
@@ -855,9 +855,9 @@ test('Mixed-language drafts: renumbering preserves header languages and is idemp
         assert.equal(renumberAnnotationsInDraft(once), once)
         assert.ok(once.startsWith('User introduction 用户\n\n'))
         assert.ok(once.endsWith('\n\nUser ending 用户'))
-        assert.equal((once.match(/请按「Annotation|Reply to each annotation using/g) || []).length, 1)
+        assert.equal((once.match(/请按「Annotation|Reply to each annotation/g) || []).length, 1)
         if (blocks[0] === chinese) {
-          assert.ok(once.includes('【批注 1 · 第2轮 · 你的消息（请按「Annotation'))
+          assert.ok(once.includes('【批注 1 · 第2轮 · 你的消息（本条消息里的批注请按「Annotation'))
           assert.ok(once.includes('【Annotation 2 · Turn 4 · DSH reply】'))
         } else {
           assert.ok(once.includes('【Annotation 1 · Turn 4 · DSH reply' + EN_REPLY_INSTRUCTION + '】'))
@@ -2136,7 +2136,7 @@ test('renderAnnotationBlock：带上下文的条目，位置行里能看到上�
   const block = renderAnnotationBlock({ turn: 1, kind: 'assistant-step', ctxBefore: '上文片段', ctxAfter: '下文片段', quote: '重复的原句', comment: '这条再压一下' }, 1, { instruction: true })
   const [header, quote] = block.split('\n')
   assert.ok(header.indexOf('上文「上文片段」') > 0, header)
-  assert.ok(header.indexOf('（请按「Annotation 1：」') > 0, header)
+  assert.ok(header.indexOf('（本条消息里的批注请按「Annotation 1：」') > 0, header)
   assert.equal(quote, '重复的原句')
   assert.ok(block.endsWith('批注：这条再压一下'))
 })
@@ -3038,4 +3038,27 @@ test('选区快照也带会话页判定：气泡之外的消费方（诊断、�
     t.selectionStore.show({ text: 'z', rect, anchorKey: 'k2', mode: 'text', chatSelection: 'yes' })
     assert.equal(t.selectionStore.snapshot().chatSelection, false, '脏值（字符串）不算会话页')
   } finally { store.restore() }
+})
+
+
+test('issue #11：回复指令写明「只对本条消息的批注」，旧措辞仍能剥、碎片仍认得出', () => {
+  const entry = { turn: 1, role: 'assistant-step', quote: '原句', comment: '改一下', at: 1 }
+  const zh = renderAnnotationBlock(entry, 1, { instruction: true })
+  assert.ok(zh.includes('本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式'), zh)
+  const zh2 = renderAnnotationBlock(entry, 2, { instruction: false })
+  assert.equal(zh2.includes('Annotation 格式'), false)
+  withTestLocale('en-US', () => {
+    const en = renderAnnotationBlock(entry, 1, { instruction: true })
+    assert.ok(en.includes('Reply to each annotation in this message'), en)
+    assert.ok(en.includes('do not use the Annotation format in messages without annotations'), en)
+  })
+  const legacy = '【批注 1 · 第1轮 · DSH 回复（请按「Annotation 1：」「Annotation 2：」…逐条回应）】\n原句\n\n批注：改\n\n【批注 2 · 第2轮 · DSH 回复】\n第二句\n\n批注：改2'
+  withTestLocale('zh-CN', () => {
+    const out = renumberAnnotationsInDraft(legacy)
+    assert.equal(out.split('Annotation 格式').length - 1, 1, out)
+    assert.equal(out.includes('…逐条回应）'), false, out)
+    assert.ok(out.includes('没有批注的消息不要用 Annotation 格式'), out)
+  })
+  assert.equal(looksLikeQuoteFragment('（本条消息里的批注请按「Annotation 1：」…'), true)
+  assert.equal(looksLikeQuoteFragment('(Reply to each annotation in this message'), true)
 })

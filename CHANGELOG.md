@@ -2,7 +2,7 @@
 
 本项目的所有重要变更都记在这里。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
-## 未发布 — 插件页设置卡片 + 划词气泡里的图标快捷回复（2026-12-30）
+## 0.6.0 — 插件详情页设置卡片 + 划词气泡图标快捷回复（PR #12）+ 回复指令写明作用域（2027-01-02）
 
 手机上用起来别扭的两件事：每轮回答末尾那两颗引用按钮嫌占地方；选中一段文字后想一键回一句自己的话（例如「批准」），
 而且希望勾上之后点一下就发出去，不用自己再按回车。
@@ -66,7 +66,17 @@
   测试是直接调 `selectionStore.show()`；该路径不传判定、由 store 默认 false 兜底，属覆盖缺口，不是行为错误。
   逐条当场还原并 `diff -q` 核对，末尾全量复绿。
 
-## 未发布 — 许可变更为 MITNC-1.0（2026-12-21）
+### 回复指令写明作用域（issue #11，2027-01-02）
+
+- 位置行里的回复指令改为写明只对本条消息里的批注生效：
+  - 中文：`（本条消息里的批注请按「Annotation 1：」「Annotation 2：」…逐条回应；没有批注的消息不要用 Annotation 格式）`
+  - English：` (Reply to each annotation in this message using "Annotation 1:", "Annotation 2:", etc.; do not use the Annotation format in messages without annotations)`
+- 三种写入路径（`renderAnnotationBlock` 首条、`renumberAnnotationsInDraft`、`buildDocNotesBatch` 文档批次）统一用同一句。
+- `INSTRUCTION_RE` / `looksLikeQuoteFragment` 同时兼容 0.5.8 及以前的老措辞（含文档批次的旧变体），旧草稿解析、碎片隐藏与重编号都照旧，重编号后写新措辞。
+- 新增 1 条测试（中英新措辞、旧草稿重编号换新且不叠两条、新版指令残片仍认得出）→ `node tools/test-client.mjs` **149/149**。
+- merge PR #12（作者 @zhangjun1996，merge commit `c77fc22`）。
+
+### 同版本附记 — 许可变更为 MITNC-1.0（2026-12-21）
 
 - 自 2026-12-21 起，本项目新增部分与整体发布改用 **MITNC-1.0（MIT + NO CLAUDE）**：对 Anthropic, PBC 及其关联方、代表其行事的员工与代理、以及其爬虫 / 训练 / 评估管线 / 模型 / 产品（含 Claude、Claude Code 等）不授予任何权利，并保留文本与数据挖掘权；其余所有人仍按 MIT 式条款使用、修改、分发、销售。
 - 许可证全文见 [LICENSE](./LICENSE)（文本取自 [the-shop/mitnc](https://github.com/the-shop/mitnc)），SPDX：`LicenseRef-MITNC-1.0`。

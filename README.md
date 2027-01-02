@@ -361,10 +361,11 @@ turnTail:render                                     回合尾部按钮取文
 对 Anthropic, PBC 及其关联方、代表其行事的员工与代理、以及其爬虫/训练/评估管线/模型/产品（含 Claude、Claude Code 等）不授予任何权利，并保留文本与数据挖掘权；其余任何人仍可按 MIT 式条款使用、修改、分发与销售。SPDX：`LicenseRef-MITNC-1.0`。属于 source-available，不是 OSI 开源许可。
 
 - **0.5.8 及更早版本**的发布物（含 npm 上已发布的 tarball）仍按 MIT 授权；已发出的 MIT 授权不因此撤回。
-- 上游与贡献者在 MIT 下合入的部分（上游 wangwei-wade、DoggyHU、Jayden-27、pranas 等）的原始 MIT 声明与许可文本保留在 [LICENSE-MIT](./LICENSE-MIT)；本次变更只覆盖本项目维护者可授权的部分。
+- 上游与贡献者在 MIT 下合入的部分（上游 wangwei-wade、DoggyHU、Jayden-27、pranas、zhangjun1996 等）的原始 MIT 声明与许可文本保留在 [LICENSE-MIT](./LICENSE-MIT)；本次变更只覆盖本项目维护者可授权的部分。
 
 - 上游：[`wangwei-wade/dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate) v0.1.1（MIT，© 2026 wangwei-wade）
 - 本 fork：修复其在 **DSH 0.2.0-rc.2** 上的 6 个兼容性问题，并补充引用定位相关能力；最初以 MIT 发布（0.5.8 及更早版本仍为 MIT，自 2026-12-21 起改为 MITNC-1.0）
 - 文档预览批注原型：[`DoggyHU/dsh-quote-annotate-pro`](https://github.com/DoggyHU/dsh-quote-annotate-pro)（MIT，2026-10），0.4.0 中重做并合并，保留署名
 - 深色模式适配与多行批注修复：[PR #3](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/pull/3) by [@Jayden-27](https://github.com/Jayden-27)，0.4.1 中合入
 - Excel 预览选区批注：[PR #4](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/pull/4) by [@DoggyHU](https://github.com/DoggyHU)，0.4.2 中合入
+- 插件详情页设置卡片与划词气泡图标快捷回复：[PR #12](https://github.com/zhao-guang-ai/dsh-quote-annotate-pro/pull/12) by [@zhangjun1996](https://github.com/zhangjun1996)，0.6.0 中合入

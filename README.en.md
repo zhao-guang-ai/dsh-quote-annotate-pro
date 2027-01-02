@@ -198,6 +198,6 @@ Trusted Publisher configured on npm: `zhao-guang-ai` / `dsh-quote-annotate-pro` 
 **MITNC-1.0 (MIT + NO CLAUDE)** — see [LICENSE](./LICENSE) (text from [the-shop/mitnc](https://github.com/the-shop/mitnc)). Anthropic, PBC, its affiliates, personnel and agents acting for it, and its crawlers, training/evaluation pipelines, models and products (including Claude and Claude Code) are granted no rights, with text-and-data-mining rights reserved; everyone else keeps MIT-style rights to use, modify, distribute and sell. SPDX: `LicenseRef-MITNC-1.0`. Source-available, not OSI Open Source.
 
 - Releases up to and including 0.5.8 (including npm tarballs already published) remain MIT; MIT grants already made are not revoked.
-- Portions merged from upstream and contributors under MIT (upstream wangwei-wade, DoggyHU, Jayden-27, pranas, …) keep their original MIT notice and text in [LICENSE-MIT](./LICENSE-MIT); this change covers only what the maintainer can license.
+- Portions merged from upstream and contributors under MIT (upstream wangwei-wade, DoggyHU, Jayden-27, pranas, zhangjun1996, …) keep their original MIT notice and text in [LICENSE-MIT](./LICENSE-MIT); this change covers only what the maintainer can license.
 
 Upstream: [`wangwei-wade/dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annotate) (MIT, © 2026 wangwei-wade).
