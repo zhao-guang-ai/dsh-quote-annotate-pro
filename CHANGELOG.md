@@ -2,6 +2,70 @@
 
 本项目的所有重要变更都记在这里。版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## 未发布 — 插件页设置卡片 + 划词气泡里的图标快捷回复（2026-12-30）
+
+手机上用起来别扭的两件事：每轮回答末尾那两颗引用按钮嫌占地方；选中一段文字后想一键回一句自己的话（例如「批准」），
+而且希望勾上之后点一下就发出去，不用自己再按回车。
+
+- **插件页设置卡片**：`TailQuoteSettingsCard` 注册在 `plugins.bundle.config`（key = 包名，`view === 'page'` 才渲染），分三节：
+  回合末尾的引用按钮（「引用提问」「引用回答」各一颗，默认开；两颗都不渲染时连 `.dshq-tail` 容器都返回 `null`，不留空行）、
+  划词气泡里的快捷回复（**一颗作用范围开关 + 三行输入**，见下）、本机诊断（一颗开关，默认开）。开关一律 `type=button` + `role=switch` + `aria-checked`，
+  Enter / Space 可翻转，没有 Save 按钮；样式只用 `--dsw-alias-*` 主题令牌。
+- **气泡里的三枚图标快捷回复**：划词气泡的按钮顺序是**选中文字预览 → 「批注」 → 三枚快捷回复图标 → ✕**（✕ 放最后，样式与热区没动），
+  默认 `✅ 批准` / `❓ 这是什么？` / `❌ 这里不对，请修正`。**按钮上只有图标**，要说什么走 `aria-label` 与 `title`（悬停、读屏能看到），
+  免得气泡被长文案撑爆。每行两格输入：图标最多 4 个**码点**（`👍🏽` 这种带肤色修饰符的不会被切成半个字符；留空回落该位默认图标），
+  文案 trim 后最多 200 字（这格清空 = 那枚图标整个不画，也不留占位）。
+  手机上图标视觉 32×32、点击热区靠 `.dshq-quick::after{inset:-4px}` 扩到 40×40，相邻按钮不互相抢点击。
+- **那颗「只在会话页显示这三枚图标」开关（默认开）**：开着 = 只有**聊天消息里**的选中文字才有这三枚图标；文档 / 图片 / Excel 预览里气泡照旧
+  （选中预览 + 「批注」 + ✕），只是不画图标。关掉 = 能划词的地方都有。判定是一个具名函数 `selectionInChatFlow(anchorEl)`，走**正向**标记：
+  选区锚点命中 `[data-chat-flow-kind]` 或 `[data-chat-anchor-key]` 才算聊天流；输入框与可编辑区（`textarea` / `input` /
+  `[contenteditable="true"]` / `[data-composer-input]`）先挡掉，永远不算。**不用**「不是预览就算会话」那套反向判据——
+  侧栏空白、设置页、输入框都会被它误判成会话页，图标就跑到输入框上去了。
+  依据的宿主标记（已装包里读到的）：`@deepseek-ai/dsh-client-ui-chat/lib/client.js` 里的 `"data-chat-flow-kind": routedNode.kind`
+  与 `"data-chat-anchor-key": flowKey`；输入框标记来自 `@deepseek-ai/dsh-client-ui-conversation/lib/client.js` 的 `data-composer-input`。
+  这几个 `data-*` 属性**没有 .d.ts 类型背书**，宿主改名就会退化成"不画图标"（图标之外一切照旧），判定异常 / 拿不到 DOM 也按 false 保守处理。
+  翻开关是即时生效的：订阅到气泡组件，屏上那条气泡当场重画，不用刷新、不用重新划词。
+- **每行一颗「点一下直接发送」开关（默认不勾）**：不勾 = 点图标只把「引用块 + 这句话」填进输入框，等用户自己看一眼再按回车；
+  勾上 = 填好就替用户发出去。发送走宿主输入服务的 `SessionInput.submit(mode?, source?)`
+  （出处：已装包 `@deepseek-ai/dsh-client-ui-conversation` 的 `lib/types/client/contract/input.d.ts`，
+  同一目录 `lib/types/client/input/facade.d.ts` 与 `lib/types/submission-settings.d.ts` 一并核对过）；
+  插件调用时 **mode 不传**（落点仍由用户自己的 Enter 偏好决定），只报 `source: 'click'`。
+  这条走的是批注既有的写草稿管线（`appendQuoteWithComment()` → `setDraftKeepingChips()`），
+  所以输入框里原有的草稿、原生引用 chip 与 `@` chip 都不会被拍平；**不打开批注编辑框**。
+  发送这一步没成功（宿主没给 `submit` 接口 / 调用抛错）→ 返回 `false`：不清浏览器选区、不收气泡，用户能原地再点一次，
+  同时给一条可读提示（引用和那句话其实已经在输入框里了）。
+- **划词气泡不抢宿主的地盘**：不往宿主任何选区子槽（`conversation.chat.selection-actions`）注册条目，聊天与文档预览里
+  用的都是插件自己那一条气泡，快捷回复也只长在自家气泡上。测试里有一条源码级守卫，这几个注册名一旦复活就红。
+- **诊断改开关**：删掉 `lib/client.js` 顶部的 `DIAG_ENABLED` 常量，改成可反应式开关（`report` / `sendReport` / `diagPing` 三处门控）；
+  地址与端口仍是写死的 `http://127.0.0.1:47821/dsh-quote-pro`，`npm run diag` 不变；关掉后连探测 `/ping` 也不发，重新打开当场补一次探测。
+  快捷回复的埋点（`quick:click` / `quick:inserted` / `quick:send-requested` / `quick:sent` / 各失败标签）同样受这颗开关门控。
+- **设置只存当前浏览器**：`localStorage` 四个键 —— `dsh-quote-pro:tail:settings`（回合末尾两颗按钮）、
+  `dsh-quote-pro:pill:quick-replies`（固定 3 条对象 `{ icon, text, send }`；写盘存原文、读取侧才收敛，所以打字途中的空格不会被吞）、
+  `dsh-quote-pro:pill:quick-scope`（`{"chatOnly":true|false}`，缺字段 / 非 boolean / 坏 JSON 一律回落默认 `{chatOnly:true}`）、
+  `dsh-quote-pro:diag:send`；读盘一律带防御（坏 JSON、不是数组、条数超过 3、元素或字段类型不对 → **整套**回落默认，
+  缺位只按该位默认补；`localStorage` 不可用也不崩，本次页面内仍然生效），不迁移任何已有数据，换设备 / 换浏览器要重设。
+- **兼容性**：划词与批注的核心行为（气泡归插件自己、引用插入、锚点定位、Excel 选区）与 0.5.8 一致；
+  上面四个设置键都是新增，不读写插件既有的任何存储键，也不迁移任何已有数据。
+  新增的三枚图标默认**只在会话页**画（文档 / 图片 / Excel 预览里气泡跟 0.5.8 一样只有选中预览 + 「批注」 + ✕），
+  不想要那颗判定就把卡片上那颗开关关掉，那时能划词的地方都画。
+- **文档**：中英文 README 新增插件详情页设置卡片小节，写清「气泡内图标快捷回复 + 是否直接发送」的用法与边界；
+  两处都补了那颗作用范围开关（含默认值与判定口径）与新的气泡按钮顺序；
+  未改「不访问任何外部服务」那句既有表述与许可证相关段落。
+- 验证：`node --check lib/client.js`、`node tools/check-manifest.mjs`（退出码 0）、`node tools/test-client.mjs` **148/148**（退出码 0）
+  （相对上游 0.5.8 的 119 条：新增设置卡片三行输入与三颗开关即时写盘、不往宿主选区子槽注册的源码级守卫、
+  三枚图标按钮只有图标与 `aria-label`/`title`、空文案那枚不渲染、
+  图标按码点截断与空图标回落、文案 trim + 200 字、坏数据整套回落、点图标填框保留草稿与 chip 且不 submit、
+  勾上直接发送时宿主 `submit(undefined, 'click')` 恰好收到一次且内容正确、发送失败不清选区、
+  改设置后已画出的气泡被通知当场重画、存储键字面量等；本轮再加：默认只在会话页（聊天里画三枚、预览里不画但「批注」与 ✕ 照旧、关掉三处都画）、
+  正向标记两个都认（只有 `data-chat-flow-kind` 的过程行、只有 `data-chat-anchor-key` 的行都算；杂项与长在聊天流里的可编辑块都不算）、
+  Excel 选区不算会话页、判定异常按 false、判定结果进选区快照并在收气泡时复位、那颗开关整行可点且点开关本体不双翻、即时写盘与坏数据回落）；
+  另做 **38 条变异反证：36 条被测试杀掉**。剩下两条如实记录：
+  ① `send === true` 改成 `!!send` 是**语义等价**的变异（`parseQuickReplies()` 已先做 `typeof send !== 'boolean' → 整套回落`，
+  通过闸门后两种写法完全同解；那条闸门本身被另一条变异杀掉过）；
+  ② 在 Excel watcher 里把选区标成会话页（`chatSelection: true`）**没被杀**——那条 canvas 路径当前没有测试驱动，
+  测试是直接调 `selectionStore.show()`；该路径不传判定、由 store 默认 false 兜底，属覆盖缺口，不是行为错误。
+  逐条当场还原并 `diff -q` 核对，末尾全量复绿。
+
 ## 未发布 — 许可变更为 MITNC-1.0（2026-12-21）
 
 - 自 2026-12-21 起，本项目新增部分与整体发布改用 **MITNC-1.0（MIT + NO CLAUDE）**：对 Anthropic, PBC 及其关联方、代表其行事的员工与代理、以及其爬虫 / 训练 / 评估管线 / 模型 / 产品（含 Claude、Claude Code 等）不授予任何权利，并保留文本与数据挖掘权；其余所有人仍按 MIT 式条款使用、修改、分发、销售。
@@ -620,4 +684,3 @@ Fork 自 [`dsh-quote-annotate`](https://github.com/wangwei-wade/dsh-quote-annota
 - chip 本体跳转按 `title` 反查，label 相同的多条引用只命中最早一条（导航条始终精确）。
 - 目标消息行未加载时只给提示，不自动翻页。
 - 回合尾部按钮在有交付文件的回合也会显示（上游会隐藏、让位给官方「已生成文件」chips）。
-

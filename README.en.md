@@ -69,6 +69,27 @@ In one sentence: **a quote is part of the conversation and should not be hidden.
 > problems, adapts 2 further interface changes, and adds 3 capabilities. Earlier releases were MIT; since 2026-12-21 new work is released under MITNC-1.0 — see [LICENSE](./LICENSE); MIT notices for upstream and third-party contributions are kept in [LICENSE-MIT](./LICENSE-MIT).
 > Full write-up: [SUMMARY.md](./SUMMARY.md) (Chinese).
 
+### Settings card on the plugin page (turn buttons / selection-bubble quick replies / diagnostics)
+
+Open **DSH → plugin manager → this plugin's page → the 「配置」 (configuration) section** — the card sits directly
+under the plugin description. It has three sections and lets you change these:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Show 「引用提问」 (quote my question) | on | Turn it off and that button no longer appears at the end of a turn |
+| Show 「引用回答」 (quote the reply) | on | Same for the other button; with both off the whole row is not rendered at all, so no empty line is left behind |
+| Quick replies: icons only in the chat page | on | With it on, only text selected **inside chat messages** gets those icons — in document / image / Excel previews the bubble is unchanged (selection preview + 「批注」 (Annotate) + ✕), just without the icons. Turn it off and every place where you can select text gets them. The decision looks at whether the selection sits inside the host's chat-flow row markers (`[data-chat-flow-kind]` / `[data-chat-anchor-key]`); selections in the composer or any editable area never count. When the host markers cannot be recognised the default is kept (icons stay hidden) and they are never drawn inside the composer |
+| Quick replies 1–3: icon + the sentence | `✅` 批准 / `❓` 这是什么？ / `❌` 这里不对，请修正 | Selecting text adds these buttons to the plugin's own bubble, and the buttons show **the icon only** — what they actually say is revealed on hover and to screen readers. Each row has two inputs: the icon takes up to 4 characters (**leave it empty and that slot's default icon is used**), the sentence takes up to 200 characters (**clear it and that icon disappears right away**) |
+| Quick replies 1–3: 「tap to send right away」 | **all off** | Off = a tap only puts a quote block of the selected text **plus** that sentence into the composer, and waits for you to review it and press Enter (your existing draft, native quote chips and `@` chips are preserved). On = the filled-in message is **sent to the model for you**. If sending cannot happen (the host exposes no submit API, or the submit call fails) your selection is kept and the text stays in the composer, so you can tap again |
+| Local diagnostics (`127.0.0.1:47821`) | on | Gates only the development log sent to that fixed localhost port; when it is off even the probe request is skipped (see the diagnostics note below) |
+
+- The selection bubble is always the plugin's own one, ordered **selection preview → 「批注」 (Annotate) → the three quick-reply
+  icons → ✕ last**. On a phone each icon is 32×32 with a 40×40 tap target, so neighbours never steal the tap.
+- Everything applies **immediately** — no page reload, no DSH restart: buttons and bubbles already on screen appear,
+  disappear or change as you flip a switch, re-edit an icon or sentence, or tick 「tap to send right away」.
+- ⚠️ **These settings are stored in this browser only** (`localStorage`, keys `dsh-quote-pro:*`). Another device,
+  another browser, a private window or cleared site data means setting them again — nothing is synced for you.
+
 ### Disambiguating a repeated quote (0.5.7)
 
 ![Context in the source header](./docs/images/context-header-0.5.7.gif)
@@ -152,7 +173,9 @@ npm run diag     # local diagnostics sink (http://127.0.0.1:47821)
 
 This is a client-side plugin: **no external services, no credentials**. Its only data store is the anchor map in `localStorage` (≤60 entries per session).
 
-⚠️ It **does** send one probe to `http://127.0.0.1:47821` on load by default (`DIAG_ENABLED = true`) plus diagnostics once a local sink answers — so **do not describe it as "no network access"**. On 2026-10-16 the `0xsline/awesome-deepseek-harness` maintainer corrected exactly that claim while merging our entry to *"the client enables localhost diagnostic requests by default"*. Set `DIAG_ENABLED = false` if you want zero requests to be literally true.
+⚠️ It **does** send one probe to `http://127.0.0.1:47821` on load by default (the "Local diagnostics" switch on the plugin page is on by default) plus diagnostics once a local sink answers — so **do not describe it as "no network access"**. On 2026-10-16 the `0xsline/awesome-deepseek-harness` maintainer corrected exactly that claim while merging our entry to *"the client enables localhost diagnostic requests by default"*.
+
+Whether those requests happen is now decided by that switch on the plugin page, not by a constant in the code: the old `const DIAG_ENABLED = true` in `lib/client.js` is gone. Turning the switch off stops the probe **and** every diagnostic event; turning it back on re-probes right away, no reload needed. The endpoint and port stay fixed (`http://127.0.0.1:47821/dsh-quote-pro`), and `npm run diag` is unchanged. The switch value is kept in this browser only (`localStorage`, key `dsh-quote-pro:diag:send`). `console.log('[quote-pro]', …)` output stays either way.
 
 ## Releasing (maintainers)
 
