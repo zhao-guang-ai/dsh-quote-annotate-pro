@@ -1883,6 +1883,7 @@ function annotationInsertionFixture({ bindingAvailable = true, failWrite = false
     setQuickReplyText: (i, v) => api.__test.setQuickReplyText(i, v),
     setQuickReplySend: (i, v) => api.__test.setQuickReplySend(i, v),
     editorOpen: () => !!api.__test.editorStore.item,
+    docNotes: (p) => api.__test.docNotesStore.get(sessionId, p),
     addOccurrence(offset, length, payload = {}) {
       fixtureOccurrences.push({ occurrenceId: 'occ' + fixtureOccurrences.length, offset, length, ...payload })
     },
@@ -1962,6 +1963,25 @@ test('document Send all preserves notes and focus when insertion fails', () => {
     assert.equal(notes().length, 1)
     assert.equal(f.draft(), 'Keep my draft')
   }
+})
+
+test('document annotation: two Enter presses in a row add only one note, editor closes at once', () => {
+  const f = annotationInsertionFixture()
+  f.probeSession()
+  const docPath = '/notes/demo.docx'
+  f.showSel({ text: 'Selected document text', rect: f.rect, filePath: docPath, line: 3 })
+  f.find(f.bubble(), 'dshq-bubble-cta').props.onClick()
+  f.find(f.render('quote-pro-annotation-editor'), 'dshq-editor-input').props.onChange({ target: { value: 'Review this' } })
+  const editor = f.render('quote-pro-annotation-editor')
+  const input = f.find(editor, 'dshq-editor-input')
+  const evt = { key: 'Enter', preventDefault() {}, stopPropagation() {} }
+  input.props.onKeyDown(evt)
+  input.props.onKeyDown(evt)
+  const notes = f.docNotes(docPath)
+  assert.equal(notes.length, 1, 'second Enter in the same frame is ignored')
+  assert.equal(notes[0].comment, 'Review this')
+  assert.equal(f.editorOpen(), false, 'editor is closed synchronously, not after a delay')
+  assert.match(String(f.toast().text), /已加入文件批注|Annotation added/) // fixture locale is en-US
 })
 
 test('Display resources: both locales and the existing icon are exported and packaged', () => {
